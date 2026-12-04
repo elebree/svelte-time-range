@@ -4,6 +4,7 @@ import { getZone, localTimeZone } from './core/time.js';
 import type { TimeRange } from './types.js';
 
 export { default as TimeRangeSlider } from './TimeRangeSlider.svelte';
+export { default as TimeRuler } from './TimeRuler.svelte';
 export { PRESETS } from './core/calendar.js';
 export { weekStartOf } from './core/locale.js';
 export {
@@ -37,6 +38,7 @@ export type {
 	TimeRangeSliderLabelOverrides,
 	TimeRangeSliderLabels,
 	TimeRangeSliderProps,
+	TimeRulerProps,
 	Weekday
 } from './types.js';
 

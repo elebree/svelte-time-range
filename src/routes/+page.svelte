@@ -1,7 +1,7 @@
 <script lang="ts">
 	/* eslint-disable svelte/no-navigation-without-resolve -- the only links are external */
 	import { onMount } from 'svelte';
-	import { TimeRangeSlider, type TimeRangeChange } from '#lib';
+	import { TimeRangeSlider, TimeRuler, type TimeRange, type TimeRangeChange } from '#lib';
 	import { name, version, repository } from '../../package.json';
 
 	const repoUrl = repository.url.replace(/^git\+/, '').replace(/\.git$/, '');
@@ -44,6 +44,8 @@
 
 	let from = $state(new Date(Date.UTC(2025, 3, 1)));
 	let to = $state(new Date(Date.UTC(2025, 4, 1)));
+	/** The range on its way to `from` / `to`: dragged, or sliding into place. */
+	let draft: TimeRange | null = $state(null);
 	let timeZone = $state('UTC');
 	let locale = $state('en-US');
 	let chart: 'none' | 'bar' | 'line' = $state('bar');
@@ -53,6 +55,7 @@
 	let theme: (typeof THEMES)[number] = $state('auto');
 	let log: (TimeRangeChange & { id: number })[] = $state([]);
 	let slider: ReturnType<typeof TimeRangeSlider> | undefined = $state();
+	let ruler: ReturnType<typeof TimeRuler> | undefined = $state();
 
 	$effect(() => {
 		document.documentElement.style.colorScheme = theme === 'auto' ? 'light dark' : theme;
@@ -121,9 +124,12 @@
 	const events = sampleEvents();
 	const incidents = sampleIncidents();
 	const incidentTimes = incidents.map(({ time }) => ({ time }));
-	const visible = $derived(
-		incidents.filter(({ time }) => time >= from.getTime() && time < to.getTime())
-	);
+	const within = ({ from, to }: TimeRange) =>
+		incidents.filter(({ time }) => time >= from.getTime() && time < to.getTime());
+	/** The dots follow the range while it is dragged or slides into place. */
+	const visible = $derived(within(draft ?? { from, to }));
+	/** Screen readers hear the count once per change, not every frame. */
+	const chosen = $derived(within({ from, to }).length);
 
 	let nextId = 0;
 	function onchange({ from, to, preset }: TimeRangeChange) {
@@ -236,6 +242,7 @@
 			bind:this={slider}
 			bind:from
 			bind:to
+			bind:draft
 			{timeZone}
 			{locale}
 			{disabled}
@@ -300,6 +307,14 @@
 					<dd>{@render time(from, 'from')}</dd>
 					<dt>to</dt>
 					<dd>{@render time(to, 'to')}</dd>
+					<dt>draft</dt>
+					<dd data-testid="draft">
+						{#if draft}
+							{@render time(draft.from)} → {@render time(draft.to)}
+						{:else}
+							<code>null</code>
+						{/if}
+					</dd>
 				</dl>
 				<h2>onchange</h2>
 				<ol class="log" data-testid="log">
@@ -325,12 +340,36 @@
 		</div>
 	</section>
 
+	<section class="card" aria-labelledby="ruler-title">
+		<h2 id="ruler-title">Just the ruler</h2>
+		<p class="help">
+			<code>TimeRuler</code> is the timeline without the toolbar, for a layout and buttons of your
+			own. This one shares its range and <code>draft</code> with the slider above, so each follows the
+			other's drags and slides.
+		</p>
+		<div class="ruler-row">
+			<button type="button" aria-label="Previous period" onclick={() => ruler?.shift(-1)}>←</button>
+			<TimeRuler
+				bind:this={ruler}
+				bind:from
+				bind:to
+				bind:draft
+				{timeZone}
+				{locale}
+				style="flex: 1"
+				data-testid="ruler"
+			/>
+			<button type="button" aria-label="Next period" onclick={() => ruler?.shift(1)}>→</button>
+		</div>
+	</section>
+
 	<section class="card" aria-labelledby="map-title">
 		<h2 id="map-title">Over a map</h2>
 		<p class="help">
-			With <code>ruler="popover"</code> or <code>ruler="toggle"</code> the slider is a compact bar; tap
-			the range text to open the ruler. A popover closes on a tap on the map, a toggle stays open while
-			you pan. The dots are the incidents inside the selected range.
+			With <code>ruler="popover"</code> or <code>ruler="toggle"</code> the slider is a compact bar;
+			tap the range text to open the ruler. A popover closes on a tap on the map, a toggle stays
+			open while you pan. The dots are the incidents inside the range; they follow
+			<code>draft</code>, so they change while the range is dragged or slides to a preset.
 		</p>
 		<div class="segmented map-mode" role="radiogroup" aria-label="Ruler">
 			{#each ['popover', 'toggle'] as const as option (option)}
@@ -354,11 +393,13 @@
 					{#each visible as { id, x, y } (id)}<circle cx={x} cy={y} r="5" />{/each}
 				</g>
 			</svg>
-			<div class="count" aria-live="polite">{visible.length.toLocaleString(locale)} incidents</div>
+			<div class="count" aria-hidden="true">{visible.length.toLocaleString(locale)} incidents</div>
+			<div class="sr-only" aria-live="polite">{chosen.toLocaleString(locale)} incidents</div>
 			<div class="map-control">
 				<TimeRangeSlider
 					bind:from
 					bind:to
+					bind:draft
 					{timeZone}
 					{locale}
 					data={chart === 'none' ? undefined : incidentTimes}
@@ -658,6 +699,15 @@
 		display: none;
 	}
 
+	.sr-only {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+
 	.empty {
 		margin: 0;
 		color: var(--muted);
@@ -673,6 +723,12 @@
 
 	.map-mode {
 		margin-bottom: 12px;
+	}
+
+	.ruler-row {
+		display: flex;
+		gap: 8px;
+		align-items: center;
 	}
 
 	.map {

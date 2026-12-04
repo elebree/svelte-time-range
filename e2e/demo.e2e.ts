@@ -87,8 +87,38 @@ test('the map shows only the incidents inside the range', async ({ page }) => {
 	expect(month).toBeGreaterThan(0);
 	await expect(dots).toHaveCount(month);
 	await main(page).getByRole('button', { name: 'Year', exact: true }).click();
-	await expect.poll(count).toBeGreaterThan(month * 6);
+	// The dots follow the draft as the range slides to the year, then stay.
+	await expect(page.getByTestId('draft')).toHaveText('null');
+	expect(await count()).toBeGreaterThan(month * 6);
 	await expect(dots).toHaveCount(await count());
+});
+
+test('the value changes once a drag ends; the draft and the map follow the drag', async ({
+	page
+}) => {
+	const count = async () =>
+		Number((await page.locator('.count').textContent())!.replace(/\D/g, ''));
+	const month = await count();
+	const to = await page.getByTestId('to').getAttribute('datetime');
+	const knob = main(page).getByRole('slider', { name: 'End' });
+	const box = (await knob.boundingBox())!;
+	const follower = page.getByTestId('ruler').getByRole('slider', { name: 'End' });
+	const followerX = (await follower.boundingBox())!.x;
+	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+	await page.mouse.down();
+	await page.mouse.move(box.x + box.width / 2 + 150, box.y + box.height / 2, { steps: 5 });
+
+	await expect(page.getByTestId('draft')).not.toHaveText('null');
+	await expect(page.getByTestId('to')).toHaveAttribute('datetime', to!);
+	await expect(page.getByTestId('log').locator('li')).toHaveCount(0);
+	expect(await count()).toBeGreaterThan(month);
+	// The ruler that shares the draft follows the drag.
+	await expect.poll(async () => (await follower.boundingBox())!.x).toBeGreaterThan(followerX + 50);
+
+	await page.mouse.up();
+	await expect(page.getByTestId('to')).not.toHaveAttribute('datetime', to!);
+	await expect(page.getByTestId('log').locator('li')).toHaveCount(1);
+	await expect(page.getByTestId('draft')).toHaveText('null');
 });
 
 test('wheel zooms around the pointer', async ({ page }) => {
@@ -153,6 +183,18 @@ test('time zone and locale change the calendar', async ({ page }) => {
 	await expect(page.getByTestId('from')).toHaveAttribute('datetime', '2025-03-31T22:00:00.000Z');
 	await expect(page.getByTestId('to')).toHaveAttribute('datetime', '2025-04-30T22:00:00.000Z');
 	await expect(main(page).locator('.trs-range-text')).toHaveText('Apr. 2025');
+});
+
+test('the ruler on its own moves the range it shares with the slider', async ({ page }) => {
+	const ruler = page.getByTestId('ruler');
+	await page.getByRole('button', { name: 'Next period' }).click();
+	await expect(page.getByTestId('from')).toHaveAttribute('datetime', '2025-05-01T00:00:00.000Z');
+	await expect(main(page).locator('.trs-range-text')).toHaveText('May 2025');
+	await expect(ruler.getByRole('slider', { name: 'Selected range' })).toHaveAttribute(
+		'aria-valuetext',
+		'May 2025'
+	);
+	await expect(ruler.locator('.trs-axis-label').first()).toBeVisible();
 });
 
 test.describe('on a phone', () => {
@@ -230,6 +272,10 @@ test.describe('on a phone', () => {
 		await button.tap();
 		const dialog = overlay.getByRole('dialog');
 		await expect(dialog).toBeVisible();
+		// It slides in from its button: measure where it ends up.
+		await dialog.evaluate((element) =>
+			Promise.all(element.getAnimations().map((animation) => animation.finished))
+		);
 		const box = (await dialog.boundingBox())!;
 		const anchor = (await button.boundingBox())!;
 		expect(box.y + box.height).toBeLessThanOrEqual(anchor.y);

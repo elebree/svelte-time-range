@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { tick } from 'svelte';
 import { page, userEvent } from 'vitest/browser';
 import { render } from 'vitest-browser-svelte';
 import TimeRangeSlider from './TimeRangeSlider.svelte';
@@ -1221,5 +1222,20 @@ describe('state', () => {
 		expect(lastChange()).toEqual(['2025-05-01T00:00:00.000Z', '2025-06-01T00:00:00.000Z', 'month']);
 		component.selectPreset('day', new Date(Date.UTC(2025, 4, 20, 15)));
 		expect(lastChange()).toEqual(['2025-05-20T00:00:00.000Z', '2025-05-21T00:00:00.000Z', 'day']);
+	});
+
+	it('slides the selection on shift, reporting the new range at once', async () => {
+		const { component, container, track, lastChange } = setup();
+		await ready(track);
+		const selectionLeft = () =>
+			parseFloat(container.querySelector<HTMLElement>('.trs-selection')!.style.left);
+		const before = selectionLeft();
+		// Where May starts: the end of April. The initial view (the year 2025) shows May as well.
+		const target = parseFloat((slider('End').element() as HTMLElement).style.left);
+		component.shift(1);
+		expect(lastChange()).toEqual(['2025-05-01T00:00:00.000Z', '2025-06-01T00:00:00.000Z', 'month']);
+		await tick();
+		expect(selectionLeft()).toBe(before);
+		await expect.poll(selectionLeft).toBeCloseTo(target, 0);
 	});
 });

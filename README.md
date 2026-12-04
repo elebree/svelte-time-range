@@ -54,7 +54,8 @@ The range is half-open: `from` is included, `to` is not, so April is `2025-04-01
 
 | Prop         | Default        | Description                                                                                                                                                                                                                                                                  |
 | ------------ | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `from`, `to` | current month  | The selected range (`Date`). Bindable.                                                                                                                                                                                                                                       |
+| `from`, `to` | current month  | The selected range (`Date`). Bindable. Changes once per finished change, not while dragging.                                                                                                                                                                                 |
+| `draft`      | `null`         | The range on its way to `from` / `to`: under the pointer while dragging, and while the selection slides to a new range. Bindable. See [Live preview](#live-preview).                                                                                                         |
 | `timeZone`   | runtime zone   | IANA zone for calendar math and labels, e.g. `'UTC'`.                                                                                                                                                                                                                        |
 | `locale`     | runtime locale | Dates, numbers, UI language and first day of the week.                                                                                                                                                                                                                       |
 | `min`, `max` | –              | Limits of the timeline (`Date`).                                                                                                                                                                                                                                             |
@@ -62,8 +63,8 @@ The range is half-open: `from` is included, `to` is not, so April is `2025-04-01
 | `toolbar`    | `true`         | Show the toolbar below the ruler.                                                                                                                                                                                                                                            |
 | `ruler`      | `'always'`     | `'popover'` or `'toggle'`: only the toolbar, its range text opens the ruler. Handy over a map on phones. A popover closes on a press outside, a toggle stays open; both close on Escape. On touch screens, swipe the bar up to open, and the bar or the ruler down to close. |
 | `disabled`   | `false`        |                                                                                                                                                                                                                                                                              |
-| `onchange`   | –              | After a finished interaction (drag released, key, button).                                                                                                                                                                                                                   |
-| `oninput`    | –              | On every intermediate value while dragging.                                                                                                                                                                                                                                  |
+| `onchange`   | –              | After a finished interaction (drag released, key, button), with the new range at once.                                                                                                                                                                                       |
+| `oninput`    | –              | For every range under the pointer while dragging, and for every finished change.                                                                                                                                                                                             |
 | `data`       | –              | `{ time, value? }[]` to draw as a chart. Without `value` a point counts 1.                                                                                                                                                                                                   |
 | `chart`      | `'bar'`        | `'bar'` or `'line'`.                                                                                                                                                                                                                                                         |
 | `aggregate`  | `'sum'`        | `'sum'`, `'mean'`, `'min'` or `'max'` per bucket.                                                                                                                                                                                                                            |
@@ -75,6 +76,52 @@ TypeScript types and show up in your editor.
 
 Methods are available through `bind:this`, for example `slider.shift(1)` for the next period or
 `slider.reveal()` to scroll the selection into view.
+
+### Live preview
+
+`from` and `to` change once per finished change: a good moment to load data. In between, `draft`
+holds the range that is drawn: under the pointer while the range is dragged, and on its way while
+the selection slides to a new range (after a drag, a preset or `shift()`); otherwise it is `null`.
+Use it for what is cheap to update on every frame, such as filtering points already on a map:
+
+```svelte
+<script lang="ts">
+	import { TimeRangeSlider, presetRange, type TimeRange } from 'svelte-time-range';
+
+	let { points } = $props();
+	let { from, to } = $state(presetRange('month'));
+	let draft: TimeRange | null = $state(null);
+
+	const shown = $derived(draft ?? { from, to });
+	const visible = $derived(
+		points.filter(({ time }) => time >= shown.from.getTime() && time < shown.to.getTime())
+	);
+</script>
+
+<TimeRangeSlider bind:from bind:to bind:draft />
+```
+
+Sliders and rulers bound to the same `from` and `to` slide to each other's changes. Bind them to the
+same `draft` as well, and they also follow each other's drags.
+
+### Just the ruler
+
+`TimeRuler` is the timeline without the toolbar, for a layout and buttons of your own. It takes
+the same props as `TimeRangeSlider` except `presets`, `toolbar`, `ruler` and `expanded`, and has
+the same methods:
+
+```svelte
+<script lang="ts">
+	import { TimeRuler, presetRange } from 'svelte-time-range';
+
+	let { from, to } = $state(presetRange('week'));
+	let ruler: ReturnType<typeof TimeRuler> | undefined = $state();
+</script>
+
+<button onclick={() => ruler?.shift(-1)}>Previous</button>
+<TimeRuler bind:this={ruler} bind:from bind:to />
+<button onclick={() => ruler?.shift(1)}>Next</button>
+```
 
 ### Localization
 
@@ -100,7 +147,7 @@ The slider follows the page's `color-scheme`. Adjust it with CSS custom properti
 
 Also available: `--trs-accent-contrast`, `--trs-text`, `--trs-muted`, `--trs-border`,
 `--trs-surface`, `--trs-track-background`, `--trs-tick`, `--trs-now`, `--trs-chart`,
-`--trs-chart-muted`, `--trs-radius`, `--trs-font-size`.
+`--trs-chart-muted`, `--trs-radius`, `--trs-font-size`. `TimeRuler` takes the same ones.
 
 With `ruler="popover"` or `"toggle"` the slider is a floating card. On phones, give the ruler
 the whole width by docking the card to the bottom edge:
