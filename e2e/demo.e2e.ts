@@ -277,6 +277,30 @@ test.describe('on a phone', () => {
 		await expect(main(page).locator('.trs-range-text')).toHaveText(/\w{3} \d{4}/);
 	});
 
+	test('the periods scroll in the picker under a finger, several at a time', async ({ page }) => {
+		const button = picker(page);
+		const box = (await button.boundingBox())!;
+		const x = box.x + box.width / 2;
+		const y = box.y + box.height / 2;
+		const row = await button.locator('.trs-period-reel').evaluate((el) => el.clientHeight);
+		const scrollY = await page.evaluate(() => window.scrollY);
+		// A real touch, through the browser's gesture handling (`touch-action`).
+		const cdp = await page.context().newCDPSession(page);
+		const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', dy = 0) =>
+			cdp.send('Input.dispatchTouchEvent', {
+				type,
+				touchPoints: type === 'touchEnd' ? [] : [{ x, y: y + dy }]
+			});
+		await touch('touchStart');
+		for (let i = 1; i <= 8; i++) await touch('touchMove', (-2 * row * i) / 8);
+		await touch('touchEnd');
+		// Month → Week → Day, chosen once; the list stays closed and the page does not scroll.
+		await expect(button).toHaveAccessibleName('Period: Day');
+		await expect(page.getByTestId('log').locator('li')).toHaveCount(1);
+		await expect(main(page).getByRole('dialog')).toBeHidden();
+		expect(await page.evaluate(() => window.scrollY)).toBe(scrollY);
+	});
+
 	test('the period picker of the map overlay opens above it, on screen', async ({ page }) => {
 		const overlay = page.getByTestId('overlay');
 		const button = overlay.getByRole('button', { name: /^Period: / });

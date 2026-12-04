@@ -4,10 +4,8 @@
 	range text, and the current period, "last …" and zoom buttons. Works on the slider's state.
 -->
 <script lang="ts">
-	import { tick } from 'svelte';
-	import { on } from 'svelte/events';
 	import type { HTMLAttributes } from 'svelte/elements';
-	import { PRESETS, ROLLING_WINDOWS, type Preset } from './core/calendar.js';
+	import { periodAt, PRESETS, ROLLING_WINDOWS, type Preset } from './core/calendar.js';
 	import { getTimeRangeState, type CurrentKind } from './state.svelte.js';
 
 	interface Props extends Omit<HTMLAttributes<HTMLDivElement>, 'children'> {
@@ -68,17 +66,24 @@
 
 	let periodsButton: HTMLButtonElement | undefined = $state();
 	let periodsPanel: HTMLDivElement | undefined = $state();
-	/** The picker's list is open (from just before it shows until just before it hides). */
-	let periodsOpen = $state(false);
+
+	/** The chosen period's column ('' for the periods themselves) and kind ('' for "Custom"). */
+	const chosen = $derived.by(() => {
+		const [column, kind] = selectValue.includes(':') ? selectValue.split(':') : ['', selectValue];
+		return { column, kind: kind as Preset | '' };
+	});
+
+	/** The name of a period in `column`: "Month", "This month" or "Last 30 days". */
+	function periodName(column: string, kind: Preset) {
+		if (column === 'this') return text.current[kind];
+		if (column === 'last') return text.rolling[kind];
+		return text.presets[kind];
+	}
 
 	/** What the picker's button shows: the chosen period, or "Custom". */
-	const periodText = $derived.by(() => {
-		const [kind, preset] = selectValue.includes(':') ? selectValue.split(':') : ['', selectValue];
-		if (!preset) return text.customPreset;
-		if (kind === 'this') return text.current[preset as Preset];
-		if (kind === 'last') return text.rolling[preset as Preset];
-		return text.presets[preset as Preset];
-	});
+	const periodText = $derived(
+		chosen.kind ? periodName(chosen.column, chosen.kind) : text.customPreset
+	);
 
 	/** The length of each "last …" window ("7 days"): the Recent column does not repeat "Last". */
 	const windowLengths = $derived(
@@ -99,77 +104,33 @@
 		) as Record<Preset, string>
 	);
 
+	/** The kinds of the picker's rows, longest first. */
+	const rowKinds = $derived([...presets].reverse());
+
 	/** The picker's rows: per period, the period around the selection, the current one, the last one. */
 	const periodRows = $derived(
-		presets
-			.map((preset) => [
-				{ value: preset, text: text.presets[preset], label: text.presets[preset] },
-				{ value: `this:${preset}`, text: text.current[preset], label: text.current[preset] },
-				{ value: `last:${preset}`, text: windowLengths[preset], label: text.rolling[preset] }
-			])
-			.reverse()
+		rowKinds.map((preset) => [
+			{ value: preset, text: text.presets[preset], label: text.presets[preset] },
+			{ value: `this:${preset}`, text: text.current[preset], label: text.current[preset] },
+			{ value: `last:${preset}`, text: windowLengths[preset], label: text.rolling[preset] }
+		])
 	);
 
-	/**
-	 * Where the list opens: below its button, or above where there is more room (a control at
-	 * the bottom of a map). Kept up to date while it is closed, so the button's chevron points
-	 * there before it is pressed.
-	 */
+	/** Where the list opens: below its button, or above where there is more room (a control at the bottom of a map). */
 	let periodsSide: 'below' | 'above' = $state('below');
-
-	function measurePeriodsSide() {
-		const button = periodsButton;
-		if (!button || periodsPanel?.matches(':popover-open')) return;
-		const { top, bottom, height } = button.getBoundingClientRect();
-		// Hidden (wide layout): nothing to point at.
-		if (height === 0) return;
-		const side = top + bottom > window.innerHeight ? 'above' : 'below';
-		if (side === periodsSide) return;
-		periodsSide = side;
-		// Points the other way at once: the chevron turns only when the list opens or closes.
-		void tick().then(() => {
-			for (const animation of button.getAnimations({ subtree: true })) animation.finish();
-		});
-	}
-
-	$effect(() => {
-		const button = periodsButton;
-		if (!button) return;
-		measurePeriodsSide();
-		let frame = 0;
-		const schedule = () => {
-			frame ||= requestAnimationFrame(() => {
-				frame = 0;
-				measurePeriodsSide();
-			});
-		};
-		// Scrolling (of the page or any container) and resizing move the button on screen.
-		const offScroll = on(window, 'scroll', schedule, { capture: true, passive: true });
-		const offResize = on(window, 'resize', schedule);
-		const observer = new ResizeObserver(schedule);
-		observer.observe(button);
-		return () => {
-			offScroll();
-			offResize();
-			observer.disconnect();
-			cancelAnimationFrame(frame);
-		};
-	});
 
 	/**
 	 * Opens on `periodsSide` of its button, aligned to its right edge and kept on screen. It
 	 * sits in the top layer, so containers with `overflow: hidden` do not clip it.
 	 */
 	function onperiodsbeforetoggle(event: Event) {
-		const opening = (event as ToggleEvent).newState === 'open';
-		periodsOpen = opening;
-		if (!opening || !periodsButton || !periodsPanel) return;
-		measurePeriodsSide();
+		if ((event as ToggleEvent).newState !== 'open' || !periodsButton || !periodsPanel) return;
 		const MARGIN = 8;
 		const GAP = 4;
 		const button = periodsButton.getBoundingClientRect();
 		const viewportWidth = document.documentElement.clientWidth;
 		const viewportHeight = window.innerHeight;
+		periodsSide = button.top + button.bottom > viewportHeight ? 'above' : 'below';
 		const above = button.top - GAP - MARGIN;
 		const below = viewportHeight - button.bottom - GAP - MARGIN;
 		const style = periodsPanel.style;
@@ -188,11 +149,7 @@
 
 	/** Focuses the chosen period once the picker is open. */
 	function onperiodstoggle(event: Event) {
-		if ((event as ToggleEvent).newState !== 'open') {
-			// The page may have scrolled while it was open.
-			measurePeriodsSide();
-			return;
-		}
+		if ((event as ToggleEvent).newState !== 'open') return;
 		const cells = periodsPanel?.querySelectorAll<HTMLElement>('.trs-period');
 		const chosen = periodsPanel?.querySelector<HTMLElement>('.trs-period[aria-pressed="true"]');
 		(chosen ?? cells?.[0])?.focus();
@@ -224,6 +181,109 @@
 		event.preventDefault();
 		cells[index + move]?.focus();
 	}
+
+	// Touch: the periods of the chosen column scroll inside the button like a wheel, longest at
+	// the top. They follow the finger across as many rows as it goes; the one in the button when
+	// it lifts is chosen.
+
+	/** Vertical travel before a touch scrolls the periods rather than taps the button, in px. */
+	const SCROLL_SLOP = 6;
+	/** The button's window onto the periods: one row high. */
+	let reel: HTMLSpanElement | undefined = $state();
+	/** A finger on the button: where it went down, the row it started on, the row height in px. */
+	let reelTouch: {
+		pointerId: number;
+		x: number;
+		y: number;
+		from: number;
+		rowHeight: number;
+		scrolling: boolean;
+	} | null = null;
+	/** Where the periods are while a finger scrolls them, in rows from the first; else null. */
+	let reelPosition: number | null = $state(null);
+	/** The periods were just scrolled: a click that may still follow must not open the list. */
+	let reelScrolled = false;
+
+	/** The periods that scroll in the button: those of the chosen period's column. */
+	const reelItems = $derived(rowKinds.map((preset) => periodName(chosen.column, preset)));
+	/** The chosen period's row; "Custom" has none. */
+	const chosenRow = $derived(chosen.kind ? rowKinds.indexOf(chosen.kind) : null);
+
+	/** Where a custom range sits among the periods: between the longer and the shorter ones. */
+	function customRow() {
+		const length = range.end - range.start;
+		const middle = (range.start + range.end) / 2;
+		const longer = rowKinds.filter((preset) => {
+			const [a, b] = periodAt(range.zone, middle, preset, range.firstDay);
+			return b - a > length;
+		});
+		return longer.length - 0.5;
+	}
+
+	function onreelpointerdown(event: PointerEvent) {
+		reelScrolled = false;
+		const rowHeight = reel?.clientHeight ?? 0;
+		reelTouch =
+			event.pointerType !== 'mouse' && event.isPrimary && !disabled && rowHeight > 0
+				? {
+						pointerId: event.pointerId,
+						x: event.clientX,
+						y: event.clientY,
+						from: chosenRow ?? customRow(),
+						rowHeight,
+						scrolling: false
+					}
+				: null;
+	}
+
+	function onreelpointermove(event: PointerEvent) {
+		const touch = reelTouch;
+		if (event.pointerId !== touch?.pointerId) return;
+		// Taken here: not a swipe on the bar, which would open or close a collapsible ruler.
+		event.preventDefault();
+		const dy = event.clientY - touch.y;
+		if (!touch.scrolling) {
+			if (Math.abs(dy) < SCROLL_SLOP) return;
+			// Mostly sideways: neither a tap nor a scroll.
+			if (Math.abs(dy) < 2 * Math.abs(event.clientX - touch.x)) {
+				reelTouch = null;
+				return;
+			}
+			touch.scrolling = true;
+			reelScrolled = true;
+		}
+		// Moving up brings the shorter periods below into the button. Past either end the
+		// periods move a third as far, up to half a row.
+		const last = rowKinds.length - 1;
+		const position = touch.from - dy / touch.rowHeight;
+		const beyond = position - Math.min(Math.max(position, 0), last);
+		reelPosition = Math.min(Math.max(position - beyond + beyond / 3, -0.5), last + 0.5);
+	}
+
+	/** Chooses the period in the button; the periods settle on it (or slide back). */
+	function onreelpointerup(event: PointerEvent) {
+		if (event.pointerId !== reelTouch?.pointerId) return;
+		reelTouch = null;
+		if (reelPosition === null) return;
+		const row = Math.round(Math.min(Math.max(reelPosition, 0), rowKinds.length - 1));
+		reelPosition = null;
+		const kind = rowKinds[row]!;
+		if (kind !== chosen.kind) onselectchange(chosen.column ? `${chosen.column}:${kind}` : kind);
+	}
+
+	function onreelpointercancel(event: PointerEvent) {
+		if (event.pointerId !== reelTouch?.pointerId) return;
+		reelTouch = null;
+		reelPosition = null;
+	}
+
+	function onreelclick(event: MouseEvent) {
+		if (!reelScrolled) return;
+		reelScrolled = false;
+		// A click from the keyboard (no pointer, detail 0) does not end a scroll.
+		if (event.detail === 0) return;
+		event.preventDefault();
+	}
 </script>
 
 <div {...rest} class="trs-toolbar" data-collapsible={collapsible || undefined}>
@@ -240,21 +300,47 @@
 				>
 			{/each}
 		</div>
-		<!-- Narrow widths: one button opens every choice in a grid (Period · Current · Recent). -->
+		<!-- Narrow widths: one button opens every choice in a grid (Period · Current · Recent).
+		     On touch screens, its periods also scroll under a finger, like a wheel. -->
 		<button
 			bind:this={periodsButton}
 			type="button"
 			class="trs-period-picker"
 			data-active={selectValue !== '' || undefined}
-			data-side={periodsSide}
-			data-open={periodsOpen || undefined}
 			aria-label="{text.presetGroup}: {periodText}"
 			aria-haspopup="dialog"
 			popovertarget="{uid}-periods"
 			{disabled}
+			onpointerdown={onreelpointerdown}
+			onpointermove={onreelpointermove}
+			onpointerup={onreelpointerup}
+			onpointercancel={onreelpointercancel}
+			onclick={onreelclick}
 		>
-			{periodText}
-			<span class="trs-chevron" aria-hidden="true"></span>
+			<span
+				bind:this={reel}
+				class="trs-period-reel"
+				data-scrolling={reelPosition !== null || undefined}
+				aria-hidden="true"
+			>
+				<!-- A new column starts in place, without scrolling there from another column's row. -->
+				{#key chosen.column}
+					<span
+						class="trs-period-strip"
+						data-hidden={(chosenRow === null && reelPosition === null) || undefined}
+						style:--_position={reelPosition ?? chosenRow ?? 0}
+					>
+						{#each reelItems as item, i (i)}<span>{item}</span>{/each}
+					</span>
+				{/key}
+				{#if chosenRow === null}
+					<span data-hidden={reelPosition !== null || undefined}>{text.customPreset}</span>
+				{/if}
+			</span>
+			<!-- Up and down: the periods scroll, and the list opens above or below. -->
+			<svg class="trs-updown" viewBox="0 0 8 12" aria-hidden="true">
+				<path d="M1 4.5 4 1.5 7 4.5M1 7.5 4 10.5 7 7.5" />
+			</svg>
 		</button>
 	{/if}
 	{#if collapsible}
@@ -436,20 +522,6 @@
 		rotate: 225deg;
 	}
 
-	/* The period picker's chevron points to where its list opens (see `periodsSide`) and turns
-	   while it is open; clockwise on opening, like the label's. */
-	.trs-period-picker[data-side='below'] .trs-chevron {
-		rotate: 225deg;
-	}
-
-	.trs-period-picker[data-open][data-side='below'] .trs-chevron {
-		rotate: 405deg;
-	}
-
-	.trs-period-picker[data-open][data-side='above'] .trs-chevron {
-		rotate: 225deg;
-	}
-
 	@media (prefers-reduced-motion: reduce) {
 		.trs-chevron {
 			transition: none;
@@ -563,11 +635,13 @@
 	/* Six presets in German or Russian still fit a phone-width component in one row. */
 	/* The period dropdown replaces the preset buttons on narrow widths. */
 	.trs-period-picker {
+		/* One row of the periods that scroll in it: the button's height within its border. */
+		--_row: 28px;
 		display: none;
 		gap: 6px;
 		align-items: center;
 		min-height: 30px;
-		padding: 4px 10px;
+		padding: 0 10px;
 		border: 1px solid var(--_border);
 		border-radius: 8px;
 		background: var(--_surface);
@@ -578,6 +652,63 @@
 		white-space: nowrap;
 		cursor: pointer;
 		appearance: none;
+		/* Takes vertical swipes itself (they scroll the periods), not the page. */
+		touch-action: pan-x;
+	}
+
+	/* A window one row high onto the periods; they fade out at its edges as they scroll. */
+	.trs-period-reel {
+		display: grid;
+		grid-template: var(--_row) / auto;
+		overflow: hidden;
+		mask-image: linear-gradient(transparent, #000 20%, #000 80%, transparent);
+	}
+
+	/* "Custom" over the periods, which still give the button its width. */
+	.trs-period-reel > * {
+		grid-area: 1 / 1;
+	}
+
+	.trs-period-reel [data-hidden] {
+		visibility: hidden;
+	}
+
+	/* All periods of the column, one per row, moved so that the one at `--_position` shows. */
+	.trs-period-strip {
+		display: flex;
+		flex-direction: column;
+		align-self: start;
+		translate: 0 calc(var(--_position) * var(--_row) * -1);
+		/* Settles on a row once the finger lifts; under the finger it follows at once. */
+		transition: translate 200ms ease-out;
+	}
+
+	.trs-period-reel[data-scrolling] .trs-period-strip {
+		transition: none;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.trs-period-strip {
+			transition: none;
+		}
+	}
+
+	.trs-period-strip > *,
+	.trs-period-reel > :not(.trs-period-strip) {
+		display: flex;
+		align-items: center;
+		height: var(--_row);
+	}
+
+	.trs-updown {
+		flex: none;
+		width: 8px;
+		height: 12px;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.5;
+		stroke-linecap: round;
+		stroke-linejoin: round;
 	}
 
 	/* Highlighted like the preset buttons while a predefined range is chosen, plain for "Custom". */
@@ -687,6 +818,10 @@
 		.trs-period-picker,
 		.trs-disclosure {
 			min-height: 36px;
+		}
+
+		.trs-period-picker {
+			--_row: 34px;
 		}
 
 		.trs-period {

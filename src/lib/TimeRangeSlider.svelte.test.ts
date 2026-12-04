@@ -192,25 +192,17 @@ describe('rendering', () => {
 			); // one line
 		});
 
-		it('points the picker chevron to where the list opens, and turns it while open', async () => {
-			// At the bottom of the screen (fully on it), where the list opens above the button.
+		it('opens the list above the picker at the bottom of the screen', async () => {
+			// At the bottom of the screen (fully on it).
 			setup({ style: 'width: 360px; margin-top: calc(100vh - 160px)' });
-			const button = picker().element() as HTMLElement;
-			const rotate = () => getComputedStyle(button.querySelector('.trs-chevron')!).rotate;
-			await expect.poll(() => button.dataset.side).toBe('above');
-			expect(rotate()).toBe('45deg'); // up, at once: no turn before the list opens
 			await picker().click();
 			expect(periods().dataset.side).toBe('above');
-			await expect.poll(rotate).toBe('225deg'); // down, towards the button
-			await userEvent.keyboard('{Escape}');
-			await expect.poll(rotate).toBe('45deg');
 		});
 
-		it('points the picker chevron down while the list opens below', async () => {
+		it('opens the list below the picker where there is room', async () => {
 			setup(narrow);
-			const button = picker().element() as HTMLElement;
-			await expect.element(picker()).toHaveAttribute('data-side', 'below');
-			expect(getComputedStyle(button.querySelector('.trs-chevron')!).rotate).toBe('225deg');
+			await picker().click();
+			expect(periods().dataset.side).toBe('below');
 		});
 
 		it('lays out periods, current periods and recent periods in three columns', async () => {
@@ -878,6 +870,118 @@ describe('ruler mode', () => {
 		swipe(periods().querySelector('.trs-period')!, 0, 40);
 		await new Promise(requestAnimationFrame);
 		expect(expanded()).toBe('true');
+	});
+
+	describe('scrolling the periods in the picker', () => {
+		const narrow = { style: 'width: 360px' };
+		const reel = () => picker().element().querySelector<HTMLElement>('.trs-period-reel')!;
+		/** Moves a finger on the picker up by `rows` rows of its periods (down if negative), and lifts. */
+		const scrollPeriods = (rows: number, dx = 0, pointerType = 'touch') =>
+			swipe(picker().element(), dx, -rows * reel().clientHeight, pointerType);
+
+		it('scrolls through several periods in one stroke and chooses one on release', async () => {
+			const { onchange, lastChange } = setup(narrow);
+			scrollPeriods(2); // Month → Week → Day
+			await expect.element(picker()).toHaveAccessibleName('Period: Day');
+			expect(onchange).toHaveBeenCalledOnce();
+			// The day in the middle of April.
+			expect(lastChange()).toEqual(['2025-04-16T00:00:00.000Z', '2025-04-17T00:00:00.000Z', 'day']);
+			scrollPeriods(-3); // Day → Week → Month → Quarter
+			await expect.element(picker()).toHaveAccessibleName('Period: Quarter');
+			expect(onchange).toHaveBeenCalledTimes(2);
+		});
+
+		it('moves the periods with the finger, and back if the touch is cancelled', async () => {
+			const { onchange } = setup(narrow);
+			const target = picker().element();
+			const box = target.getBoundingClientRect();
+			const send = (type: string, dy: number) =>
+				target.dispatchEvent(
+					new PointerEvent(type, {
+						bubbles: true,
+						cancelable: true,
+						clientX: box.left + box.width / 2,
+						clientY: box.top + box.height / 2 + dy,
+						pointerId: 3,
+						pointerType: 'touch',
+						isPrimary: true
+					})
+				);
+			const strip = () => reel().querySelector<HTMLElement>('.trs-period-strip')!;
+			expect(strip().style.getPropertyValue('--_position')).toBe('2'); // Month
+			send('pointerdown', 0);
+			send('pointermove', -1.5 * reel().clientHeight);
+			await tick();
+			expect(reel().dataset.scrolling).toBe('true');
+			expect(strip().style.getPropertyValue('--_position')).toBe('3.5');
+			expect(onchange).not.toHaveBeenCalled();
+			send('pointercancel', -1.5 * reel().clientHeight);
+			await tick();
+			expect(strip().style.getPropertyValue('--_position')).toBe('2');
+			expect(onchange).not.toHaveBeenCalled();
+		});
+
+		it('settles on the nearest period, in the column of the chosen one', async () => {
+			const { onchange } = setup(narrow);
+			await pick('This month');
+			scrollPeriods(1.4);
+			await expect.element(picker()).toHaveAccessibleName('Period: This week');
+			await pick('Last 7 days');
+			const changes = onchange.mock.calls.length;
+			scrollPeriods(-0.4);
+			await new Promise(requestAnimationFrame);
+			await expect.element(picker()).toHaveAccessibleName('Period: Last 7 days');
+			expect(onchange).toHaveBeenCalledTimes(changes);
+		});
+
+		it('stops at the longest and the shortest period', async () => {
+			setup(narrow);
+			scrollPeriods(-10);
+			await expect.element(picker()).toHaveAccessibleName('Period: Year');
+			scrollPeriods(10);
+			await expect.element(picker()).toHaveAccessibleName('Period: Hour');
+		});
+
+		it('starts a custom range between the longer and the shorter periods', async () => {
+			// Ten days: between Month and Week.
+			const tenDays = { from: APRIL.from, to: new Date(APRIL.from.getTime() + 10 * DAY) };
+			const { unmount } = setup({ ...narrow, ...tenDays });
+			await expect.element(picker()).toHaveAccessibleName('Period: Custom');
+			scrollPeriods(0.6);
+			await expect.element(picker()).toHaveAccessibleName('Period: Week');
+			unmount();
+			setup({ ...narrow, ...tenDays });
+			scrollPeriods(-0.6);
+			await expect.element(picker()).toHaveAccessibleName('Period: Month');
+		});
+
+		it('neither opens the list nor toggles the ruler', async () => {
+			const { container } = setup({ ...narrow, ruler: 'toggle' });
+			scrollPeriods(1);
+			picker()
+				.element()
+				.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+			await expect.element(picker()).toHaveAccessibleName('Period: Week');
+			expect(periods().matches(':popover-open')).toBe(false);
+			// (The range text, and so the toggle's name, changed with the period.)
+			expect(container.querySelector('.trs-disclosure')!.getAttribute('aria-expanded')).toBe(
+				'false'
+			);
+			// A later tap opens the list as usual.
+			await picker().click();
+			expect(periods().matches(':popover-open')).toBe(true);
+		});
+
+		it('ignores sideways and tiny moves, and the mouse', async () => {
+			const { onchange } = setup(narrow);
+			const row = reel().clientHeight;
+			scrollPeriods(1.5, 3 * row); // mostly sideways
+			swipe(picker().element(), 0, -4); // a tap that slips
+			scrollPeriods(1.5, 0, 'mouse');
+			await new Promise(requestAnimationFrame);
+			expect(onchange).not.toHaveBeenCalled();
+			await expect.element(picker()).toHaveAccessibleName('Period: Month');
+		});
 	});
 
 	it('keeps the toolbar for its toggle, even with toolbar off', async () => {
