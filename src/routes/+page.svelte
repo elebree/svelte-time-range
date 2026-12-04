@@ -47,6 +47,10 @@
 	/** The range on its way to `from` / `to`: dragged, or sliding into place. */
 	let draft: TimeRange | null = $state(null);
 	let timeZone = $state('UTC');
+	let browserZone: string | undefined = $state();
+	const timeZones = $derived(
+		browserZone && !TIME_ZONES.includes(browserZone) ? [...TIME_ZONES, browserZone] : TIME_ZONES
+	);
 	let locale = $state('en-US');
 	let chart: 'none' | 'bar' | 'line' = $state('bar');
 	let bounded = $state(false);
@@ -164,6 +168,12 @@
 	onMount(() => {
 		hydrated = true;
 		locale = preferredLocale() ?? locale;
+		browserZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+		if (browserZone && browserZone !== timeZone) {
+			from = new Date(2025, 3, 1);
+			to = new Date(2025, 4, 1);
+			timeZone = browserZone;
+		}
 	});
 	const dateTime = $derived(
 		new Intl.DateTimeFormat(hydrated ? undefined : 'en-US', {
@@ -264,7 +274,7 @@
 			<label>
 				Time zone
 				<select bind:value={timeZone}>
-					{#each TIME_ZONES as zone (zone)}<option>{zone}</option>{/each}
+					{#each timeZones as zone (zone)}<option>{zone}</option>{/each}
 				</select>
 			</label>
 			<label>

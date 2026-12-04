@@ -185,6 +185,18 @@ test('time zone and locale change the calendar', async ({ page }) => {
 	await expect(main(page).locator('.trs-range-text')).toHaveText('Apr. 2025');
 });
 
+test.describe('in a browser outside UTC', () => {
+	test.use({ timezoneId: 'Australia/Adelaide' });
+
+	test('the demo starts in the browser time zone', async ({ page }) => {
+		await expect(page.getByLabel('Time zone')).toHaveValue('Australia/Adelaide');
+		// Still April 2025, now in Adelaide (UTC+10:30 until April 6).
+		await expect(page.getByTestId('from')).toHaveAttribute('datetime', '2025-03-31T13:30:00.000Z');
+		await expect(page.getByTestId('to')).toHaveAttribute('datetime', '2025-04-30T14:30:00.000Z');
+		await expect(main(page).locator('.trs-range-text')).toHaveText('Apr 2025');
+	});
+});
+
 test('the ruler on its own moves the range it shares with the slider', async ({ page }) => {
 	const ruler = page.getByTestId('ruler');
 	await page.getByRole('button', { name: 'Next period' }).click();
