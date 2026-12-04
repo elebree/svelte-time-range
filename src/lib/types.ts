@@ -146,7 +146,8 @@ export interface TimeRangeSliderProps extends Omit<
 	 * When the ruler (and chart) shows; see {@link RulerMode}. Other than `'always'`, the slider
 	 * is a compact card with just the toolbar (shown even with `toolbar={false}`), and the ruler
 	 * opens above it. Meant for small screens with the control over a map or image: anchor it
-	 * at the bottom so it grows upwards. Default `'always'`.
+	 * at the bottom so it grows upwards. On touch screens, swiping the bar up opens the ruler
+	 * and swiping the bar or the ruler down closes it. Default `'always'`.
 	 */
 	ruler?: RulerMode;
 	/** With `ruler` `'popover'` or `'toggle'`: the ruler is open. Bindable. Default `false`. */

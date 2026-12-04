@@ -164,7 +164,7 @@ describe('rendering', () => {
 	describe('narrow', () => {
 		const narrow = { style: 'width: 360px' };
 
-		it('shows the range text on the left and one period picker on the right', async () => {
+		it('shows the range text centered and one period picker on the right', async () => {
 			const { container } = setup(narrow);
 			await expect.element(picker()).toBeVisible();
 			await expect.element(picker()).toHaveAccessibleName('Period: Month');
@@ -174,14 +174,42 @@ describe('rendering', () => {
 				(el) => getComputedStyle(el).display !== 'none'
 			);
 			expect(visible).toHaveLength(2);
-			const text = container.querySelector('.trs-range-text')!.getBoundingClientRect();
+			const label = container.querySelector('.trs-range-text')!;
+			const text = label.getBoundingClientRect();
 			const select = picker().element().getBoundingClientRect();
 			const toolbar = container.querySelector('.trs-toolbar')!.getBoundingClientRect();
-			expect(text.left).toBeLessThan(select.left);
+			expect(text.right).toBeLessThan(select.left);
 			expect(Math.abs(toolbar.right - select.right)).toBeLessThan(2); // aligned right
+			// The glyphs, not their box, sit in the middle of the whole toolbar.
+			const range = document.createRange();
+			range.selectNodeContents(label);
+			const glyphs = range.getBoundingClientRect();
+			const middle = (box: DOMRect) => box.left + box.width / 2;
+			expect(Math.abs(middle(glyphs) - middle(toolbar))).toBeLessThan(2);
 			expect(Math.abs(text.top + text.height / 2 - (select.top + select.height / 2))).toBeLessThan(
 				2
 			); // one line
+		});
+
+		it('points the picker chevron to where the list opens, and turns it while open', async () => {
+			// At the bottom of the screen (fully on it), where the list opens above the button.
+			setup({ style: 'width: 360px; margin-top: calc(100vh - 160px)' });
+			const button = picker().element() as HTMLElement;
+			const rotate = () => getComputedStyle(button.querySelector('.trs-chevron')!).rotate;
+			await expect.poll(() => button.dataset.side).toBe('above');
+			expect(rotate()).toBe('45deg'); // up, at once: no turn before the list opens
+			await picker().click();
+			expect(periods().dataset.side).toBe('above');
+			await expect.poll(rotate).toBe('225deg'); // down, towards the button
+			await userEvent.keyboard('{Escape}');
+			await expect.poll(rotate).toBe('45deg');
+		});
+
+		it('points the picker chevron down while the list opens below', async () => {
+			setup(narrow);
+			const button = picker().element() as HTMLElement;
+			await expect.element(picker()).toHaveAttribute('data-side', 'below');
+			expect(getComputedStyle(button.querySelector('.trs-chevron')!).rotate).toBe('225deg');
 		});
 
 		it('lays out periods, current periods and recent periods in three columns', async () => {
@@ -735,6 +763,122 @@ describe('ruler mode', () => {
 		await expect.element(disclosure()).toHaveAttribute('aria-expanded', 'false');
 	});
 
+	/** Touches the middle of `target`, moves through `path` (offsets in px from there) and lifts. */
+	function touchPath(target: Element, path: [number, number][], pointerType = 'touch') {
+		const box = target.getBoundingClientRect();
+		const x = box.left + box.width / 2;
+		const y = box.top + box.height / 2;
+		const send = (type: string, [dx, dy]: [number, number]) =>
+			target.dispatchEvent(
+				new PointerEvent(type, {
+					bubbles: true,
+					cancelable: true,
+					composed: true,
+					clientX: x + dx,
+					clientY: y + dy,
+					pointerId: 2,
+					pointerType,
+					isPrimary: true
+				})
+			);
+		send('pointerdown', [0, 0]);
+		for (const point of path) send('pointermove', point);
+		send('pointerup', path.at(-1) ?? [0, 0]);
+	}
+	/** Swipes from the middle of `target` by `dx`, `dy` px. */
+	const swipe = (target: Element, dx: number, dy: number, pointerType = 'touch') =>
+		touchPath(
+			target,
+			[1, 2, 3, 4].map((i): [number, number] => [(dx * i) / 4, (dy * i) / 4]),
+			pointerType
+		);
+	const expanded = () => disclosure().element().getAttribute('aria-expanded');
+
+	it.each(['popover', 'toggle'] as const)(
+		'%s opens with a swipe up on its bar and closes with a swipe down',
+		async (ruler) => {
+			const { container } = setup({ ruler });
+			const bar = container.querySelector('.trs-toolbar')!;
+			swipe(disclosure().element(), 0, -40);
+			await expect.element(slider('Start')).toBeVisible();
+			expect(expanded()).toBe('true');
+			// Anywhere on the bar: the empty space next to the range text too.
+			swipe(bar, 0, 40);
+			await expect.poll(expanded).toBe('false');
+			expect(container.querySelector<HTMLElement>('.trs-ruler')!.hidden).toBe(true);
+		}
+	);
+
+	it.each(['popover', 'toggle'] as const)(
+		'%s closes with a swipe down on the ruler, leaving the range as it was',
+		async (ruler) => {
+			const { container, oninput, onchange } = setup({ ruler, expanded: true });
+			await expect.element(slider('Start')).toBeVisible();
+			// On the selection, slipping a little sideways: not a drag.
+			swipe(container.querySelector('.trs-selection')!, 4, 40);
+			await expect.poll(expanded).toBe('false');
+			expect(container.querySelector<HTMLElement>('.trs-ruler')!.hidden).toBe(true);
+			expect(oninput).not.toHaveBeenCalled();
+			expect(onchange).not.toHaveBeenCalled();
+		}
+	);
+
+	it('keeps the ruler open for a drag along it that strays downwards', async () => {
+		const { container, oninput } = setup({ ruler: 'toggle', expanded: true });
+		await expect.element(slider('Start')).toBeVisible();
+		// Sideways first, so a drag; then far down, which alone would be a swipe.
+		touchPath(container.querySelector('.trs-selection')!, [
+			[12, 2],
+			[16, 20],
+			[16, 60]
+		]);
+		expect(oninput).toHaveBeenCalled();
+		await new Promise(requestAnimationFrame);
+		// (The range text, and so the button's name, changed with the drag.)
+		expect(container.querySelector('.trs-disclosure')!.getAttribute('aria-expanded')).toBe('true');
+	});
+
+	it('does not toggle back on a click that follows a swipe', async () => {
+		setup({ ruler: 'toggle' });
+		swipe(disclosure().element(), 0, -40);
+		disclosure()
+			.element()
+			.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+		await expect.element(slider('Start')).toBeVisible();
+		expect(expanded()).toBe('true');
+		// A later tap toggles as usual.
+		await disclosure().click();
+		await expect.poll(expanded).toBe('false');
+	});
+
+	it('toggles with the keyboard right after a swipe', async () => {
+		setup({ ruler: 'toggle' });
+		swipe(disclosure().element(), 0, -40);
+		await expect.element(slider('Start')).toBeVisible();
+		(disclosure().element() as HTMLElement).focus();
+		await userEvent.keyboard('{Enter}');
+		await expect.poll(expanded).toBe('false');
+	});
+
+	it('ignores sideways and short swipes, and the mouse', async () => {
+		setup({ ruler: 'toggle' });
+		const target = disclosure().element();
+		swipe(target, 60, -40); // mostly sideways
+		swipe(target, 0, -10); // too short
+		swipe(target, 0, -40, 'mouse');
+		await new Promise(requestAnimationFrame);
+		expect(expanded()).toBe('false');
+	});
+
+	it('does not take a swipe in the period list for one on the bar', async () => {
+		setup({ ruler: 'toggle', expanded: true, style: 'width: 360px' });
+		await picker().click();
+		await expect.element(page.getByRole('dialog')).toBeVisible();
+		swipe(periods().querySelector('.trs-period')!, 0, 40);
+		await new Promise(requestAnimationFrame);
+		expect(expanded()).toBe('true');
+	});
+
 	it('keeps the toolbar for its toggle, even with toolbar off', async () => {
 		setup({ ruler: 'toggle', toolbar: false });
 		await expect.element(disclosure()).toBeVisible();
@@ -779,6 +923,43 @@ describe('highlighted labels', () => {
 		release();
 		await expect.poll(() => marks(container)).toBe('');
 		expect(selectedLabels(container)).toEqual(['Apr', 'May']);
+	});
+
+	it('shows the range text a drag will land on, not the one under the pointer', async () => {
+		const { container, track } = setup();
+		await ready(track);
+		const text = () => container.querySelector('.trs-range-text')!.textContent;
+		// Drag the end from May 1 to about May 31; it will snap to June 1.
+		const release = press(track, slider('End').element(), 30.3 * pxPerDay(track));
+		await expect.poll(text).toBe('Apr – May 2025');
+		// Screen readers still get the value under the pointer.
+		expect(valueText('End')).toContain('May 31');
+		release();
+		await expect.poll(text).toBe('Apr – May 2025');
+	});
+
+	it('keeps the presets as they were until the range is dropped', async () => {
+		const { container, track } = setup();
+		await ready(track);
+		const month = page.getByRole('button', { name: 'Month', exact: true });
+		const periodPicker = () => container.querySelector('.trs-period-picker')!.ariaLabel;
+		// Drag the end of April by 20 days: no longer a whole month (it drops on May 22).
+		const release = press(track, slider('End').element(), 20 * pxPerDay(track));
+		await expect.poll(() => valueText('End')).not.toContain('May 1,');
+		await expect.element(month).toHaveAttribute('aria-pressed', 'true');
+		expect(periodPicker()).toBe('Period: Month');
+		release();
+		await expect.element(month).toHaveAttribute('aria-pressed', 'false');
+		expect(periodPicker()).toBe('Period: Custom');
+	});
+
+	it('shows the range text under the pointer while no tick is close enough', async () => {
+		const { container, track } = setup({ snapThreshold: 0 });
+		await ready(track);
+		const text = () => container.querySelector('.trs-range-text')!.textContent;
+		const release = press(track, slider('End').element(), 30.3 * pxPerDay(track));
+		await expect.poll(text).toMatch(/May 31/);
+		release();
 	});
 
 	it('marks nothing while no tick is close enough to stick to', async () => {

@@ -7,7 +7,8 @@
 	  timeline along; a range left outside the view is brought back.
 	- Click the empty timeline to move the range there, double-click to pick the period under the
 	  pointer. Wheel / pinch zooms, horizontal wheel scrolls.
-	- When a drag ends, edges within `snapThreshold` px of a tick (major or minor) snap to it.
+	- When a drag ends, edges within `snapThreshold` px of a tick (major or minor) snap to it. While
+	  dragging, the ruler and the range text already show where the range will land.
 	- Keyboard: arrow keys on the handles step to the previous / next tick (Shift: labelled tick);
 	  on the selection they move to the previous / next period. `+` / `-` zoom.
 
@@ -16,7 +17,7 @@
 	```
 -->
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { on } from 'svelte/events';
 	import { prefersReducedMotion } from 'svelte/motion';
 	import TimeAxis from './TimeAxis.svelte';
@@ -250,23 +251,36 @@
 	/** The finest visible ticks; snapping and arrow keys use these. */
 	const fineInterval: Interval = $derived(axis?.minor ?? majorInterval);
 
+	/** While the selection is dragged: the range before the drag. */
+	let held: { start: number; end: number } | null = $state(null);
+	/**
+	 * The range the preset buttons, the period picker and the Current / Last buttons reflect:
+	 * during a drag the one before it, so they change only once the range is dropped.
+	 */
+	const settled = $derived.by(() =>
+		held
+			? { ...held, preset: matchPreset(zone, held.start, held.end, firstDay) }
+			: { start, end, preset: activePreset }
+	);
+
 	/**
 	 * The Current button is pressed while the selection is a current period (this week, this
 	 * month …), however it got there, or after the button moved a custom range onto now. It
 	 * releases by itself once the selection or time moves on.
 	 */
 	const currentActive = $derived(
-		containsNow(start, end, now) && (activePreset !== null || followCurrent)
+		containsNow(settled.start, settled.end, now) && (settled.preset !== null || followCurrent)
 	);
 
 	/** The kind of "last …" window the selection is ("last 7 days" → week), if any. */
-	const activeRolling = $derived(matchRolling(zone, start, end));
+	const activeRolling = $derived(matchRolling(zone, settled.start, settled.end));
 	/**
 	 * The "last …" button is pressed while the selection is a "last …" window ending now; it
 	 * releases by itself once time moves on (the range itself stays put).
 	 */
 	const rollingActive = $derived(
-		activeRolling !== null && Math.abs(end - now) <= Math.max(precision, MINUTE) + NOW_INTERVAL
+		activeRolling !== null &&
+			Math.abs(settled.end - now) <= Math.max(precision, MINUTE) + NOW_INTERVAL
 	);
 
 	type CurrentKind = Preset | 'range';
@@ -274,17 +288,17 @@
 	 * The kind of the selection, which labels the "this …" and "last …" buttons: a calendar
 	 * period, else a "last …" window (so "Last 7 days" pairs with "This week"), else 'range'.
 	 */
-	const currentKind: CurrentKind = $derived(activePreset ?? activeRolling ?? 'range');
+	const currentKind: CurrentKind = $derived(settled.preset ?? activeRolling ?? 'range');
 	/** All labels the button can show; it keeps the width of the longest so the toolbar never shifts. */
 	const currentKinds: CurrentKind[] = $derived([
 		...new Set<CurrentKind>([...presets, 'range', currentKind])
 	]);
 
-	const rangeText = $derived(
+	const textOf = (a: number, b: number) =>
 		formatRange
-			? formatRange(new Date(start), new Date(end))
-			: formatRangeText(zone, start, end, lang, text.quarterFormat)
-	);
+			? formatRange(new Date(a), new Date(b))
+			: formatRangeText(zone, a, b, lang, text.quarterFormat);
+	const rangeText = $derived(textOf(start, end));
 
 	// ── Chart ────────────────────────────────────────────────────────────────────
 
@@ -467,6 +481,9 @@
 		kind: DragKind;
 		pointerId: number;
 		originX: number;
+		originY: number;
+		/** Touch or pen: a first move that is mostly vertical is not a drag. */
+		axisLock: boolean;
 		/** Instant under the pointer when the drag started. */
 		originTime: number;
 		/** Latest pointer position. */
@@ -545,12 +562,15 @@
 			return;
 		}
 		if (pointers.size > 2) return;
-		const kind = hitTest(x, localY(event), isTouch(event));
+		const y = localY(event);
+		const kind = hitTest(x, y, isTouch(event));
 		gesture = {
 			type: 'drag',
 			kind,
 			pointerId: event.pointerId,
 			originX: x,
+			originY: y,
+			axisLock: event.pointerType !== 'mouse',
 			originTime: timeAt(view, width || 1, x),
 			x,
 			threshold: isTouch(event) ? DRAG_THRESHOLD.touch : DRAG_THRESHOLD.mouse,
@@ -560,6 +580,7 @@
 			moved: false
 		};
 		dragging = kind;
+		held = kind === 'pan' ? null : { start, end };
 		// Focus the grabbed part so the keyboard can take over (default focus was prevented above).
 		const focusTarget = { from: fromHandle, to: toHandle, move: selection, pan: undefined }[kind];
 		focusTarget?.focus({ preventScroll: true });
@@ -578,8 +599,19 @@
 		}
 		if (gesture?.type !== 'drag' || gesture.pointerId !== event.pointerId || width === 0) return;
 		const drag = gesture;
-		if (!drag.moved && Math.abs(x - drag.originX) < drag.threshold) return;
-		drag.moved = true;
+		if (!drag.moved) {
+			const dx = Math.abs(x - drag.originX);
+			const dy = drag.axisLock ? Math.abs(localY(event) - drag.originY) : 0;
+			if (Math.max(dx, dy) < drag.threshold) return;
+			if (dy > dx) {
+				// Mostly vertical: the page scrolls, or on a collapsible card it is a swipe.
+				endDrag(false);
+				return;
+			}
+			drag.moved = true;
+			// A drag, so not a swipe on the card.
+			swipe = null;
+		}
 		const dx = x - drag.x;
 		drag.x = x;
 		if (drag.kind === 'pan') {
@@ -648,6 +680,11 @@
 		dropPreview = { start: a, end: b, marks: target ? dragged.filter(onTick) : [] };
 	}
 
+	/** The toolbar's range text: while dragging, the range it will be once dropped. */
+	const shownText = $derived.by(() =>
+		dropPreview ? textOf(dropPreview.start, dropPreview.end) : rangeText
+	);
+
 	// While a drag is near an edge, the timeline scrolls and the dragged part follows.
 
 	let edgeFrame = 0;
@@ -697,6 +734,7 @@
 		gesture = null;
 		dragging = null;
 		dropPreview = null;
+		held = null;
 		stopEdgeScroll();
 		if (drag?.type !== 'drag') return;
 		if (drag.kind === 'pan' && !drag.moved && snap) {
@@ -934,6 +972,47 @@
 		});
 	});
 
+	// Touch: swiping the bar up opens the ruler (it grows upwards); swiping the bar or the ruler
+	// down closes it. On the ruler, a drag along the timeline is never a swipe.
+
+	/** Vertical travel that makes a swipe, in px. */
+	const SWIPE_DISTANCE = 24;
+	let swipe: { pointerId: number; x: number; y: number } | null = null;
+	/** A swipe just toggled the ruler: a click that may still follow must not toggle it back. */
+	let swiped = false;
+
+	function onswipestart(event: PointerEvent) {
+		swiped = false;
+		swipe =
+			collapsible && event.pointerType !== 'mouse' && event.isPrimary
+				? { pointerId: event.pointerId, x: event.clientX, y: event.clientY }
+				: null;
+	}
+
+	function onswipemove(event: PointerEvent) {
+		if (event.pointerId !== swipe?.pointerId) return;
+		const dx = event.clientX - swipe.x;
+		const dy = event.clientY - swipe.y;
+		// Mostly vertical, so a sideways slip does not count.
+		if (Math.abs(dy) < SWIPE_DISTANCE || Math.abs(dy) < 2 * Math.abs(dx)) return;
+		swipe = null;
+		swiped = true;
+		expanded = dy < 0;
+	}
+
+	function onswipeend(event: PointerEvent) {
+		if (event.pointerId === swipe?.pointerId) swipe = null;
+	}
+
+	function onswipeclick(event: MouseEvent) {
+		if (!swiped) return;
+		swiped = false;
+		// A click from the keyboard (no pointer, detail 0) does not end a swipe.
+		if (event.detail === 0) return;
+		event.preventDefault();
+		event.stopPropagation();
+	}
+
 	// ── Public API (via bind:this) ───────────────────────────────────────────────
 
 	/** Zooms by `factor` (< 1 zooms in) around `anchorX` px (default: the center). */
@@ -1038,10 +1117,10 @@
 	const selectValue = $derived(
 		rollingActive && activeRolling && presets.includes(activeRolling)
 			? `last:${activeRolling}`
-			: activePreset !== null && presets.includes(activePreset)
+			: settled.preset !== null && presets.includes(settled.preset)
 				? currentActive
-					? `this:${activePreset}`
-					: activePreset
+					? `this:${settled.preset}`
+					: settled.preset
 				: ''
 	);
 
@@ -1097,12 +1176,58 @@
 	);
 
 	/**
-	 * Opens next to its button: below it, or above where there is more room (a control at the
-	 * bottom of a map), aligned to its right edge and kept on screen. It sits in the top layer,
-	 * so containers with `overflow: hidden` do not clip it.
+	 * Where the list opens: below its button, or above where there is more room (a control at
+	 * the bottom of a map). Kept up to date while it is closed, so the button's chevron points
+	 * there before it is pressed.
+	 */
+	let periodsSide: 'below' | 'above' = $state('below');
+
+	function measurePeriodsSide() {
+		const button = periodsButton;
+		if (!button || periodsPanel?.matches(':popover-open')) return;
+		const { top, bottom, height } = button.getBoundingClientRect();
+		// Hidden (wide layout): nothing to point at.
+		if (height === 0) return;
+		const side = top + bottom > window.innerHeight ? 'above' : 'below';
+		if (side === periodsSide) return;
+		periodsSide = side;
+		// Points the other way at once: the chevron turns only when the list opens or closes.
+		void tick().then(() => {
+			for (const animation of button.getAnimations({ subtree: true })) animation.finish();
+		});
+	}
+
+	$effect(() => {
+		const button = periodsButton;
+		if (!button) return;
+		measurePeriodsSide();
+		let frame = 0;
+		const schedule = () => {
+			frame ||= requestAnimationFrame(() => {
+				frame = 0;
+				measurePeriodsSide();
+			});
+		};
+		// Scrolling (of the page or any container) and resizing move the button on screen.
+		const offScroll = on(window, 'scroll', schedule, { capture: true, passive: true });
+		const offResize = on(window, 'resize', schedule);
+		const observer = new ResizeObserver(schedule);
+		observer.observe(button);
+		return () => {
+			offScroll();
+			offResize();
+			observer.disconnect();
+			cancelAnimationFrame(frame);
+		};
+	});
+
+	/**
+	 * Opens on `periodsSide` of its button, aligned to its right edge and kept on screen. It
+	 * sits in the top layer, so containers with `overflow: hidden` do not clip it.
 	 */
 	function placePeriods(event: Event) {
 		if ((event as ToggleEvent).newState !== 'open' || !periodsButton || !periodsPanel) return;
+		measurePeriodsSide();
 		const MARGIN = 8;
 		const GAP = 4;
 		const button = periodsButton.getBoundingClientRect();
@@ -1113,7 +1238,7 @@
 		const style = periodsPanel.style;
 		style.right = `${Math.max(MARGIN, viewportWidth - button.right)}px`;
 		style.maxWidth = `${viewportWidth - 2 * MARGIN}px`;
-		if (below >= above) {
+		if (periodsSide === 'below') {
 			style.top = `${button.bottom + GAP}px`;
 			style.bottom = '';
 			style.maxHeight = `${below}px`;
@@ -1126,7 +1251,11 @@
 
 	/** Focuses the chosen period once the picker is open. */
 	function onperiodstoggle(event: Event) {
-		if ((event as ToggleEvent).newState !== 'open') return;
+		if ((event as ToggleEvent).newState !== 'open') {
+			// The page may have scrolled while it was open.
+			measurePeriodsSide();
+			return;
+		}
 		const cells = periodsPanel?.querySelectorAll<HTMLElement>('.trs-period');
 		const chosen = periodsPanel?.querySelector<HTMLElement>('.trs-period[aria-pressed="true"]');
 		(chosen ?? cells?.[0])?.focus();
@@ -1170,7 +1299,18 @@
 	onkeydown={onrootkeydown}
 >
 	<!-- Collapsible: the ruler opens above the toolbar, so a control at the bottom of a map grows upwards. -->
-	<div class="trs-ruler" id="{uid}-ruler" hidden={!open}>
+	<!-- On a collapsible card, a swipe down on the ruler closes it: a touch shortcut for the range text button. -->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div
+		class="trs-ruler"
+		id="{uid}-ruler"
+		hidden={!open}
+		onpointerdown={onswipestart}
+		onpointermove={onswipemove}
+		onpointerup={onswipeend}
+		onpointercancel={onswipeend}
+		onclickcapture={onswipeclick}
+	>
 		<!-- Pointer and wheel input complement the keyboard-operable sliders inside the track. -->
 		<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 		<div
@@ -1303,7 +1443,16 @@
 
 	<!-- A collapsible ruler needs the toolbar: its range text is the toggle. -->
 	{#if toolbar || collapsible}
-		<div class="trs-toolbar">
+		<!-- On a collapsible card, a swipe on the bar opens or closes the ruler: a touch shortcut for the range text button. -->
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<div
+			class="trs-toolbar"
+			onpointerdown={onswipestart}
+			onpointermove={onswipemove}
+			onpointerup={onswipeend}
+			onpointercancel={onswipeend}
+			onclickcapture={onswipeclick}
+		>
 			{#if presets.length > 0}
 				<!-- Buttons where there is room, a dropdown on narrow widths (CSS container query). -->
 				<div class="trs-segmented trs-preset-buttons" role="group" aria-label={text.presetGroup}>
@@ -1323,40 +1472,15 @@
 					type="button"
 					class="trs-period-picker"
 					data-active={selectValue !== '' || undefined}
+					data-side={periodsSide}
 					aria-label="{text.presetGroup}: {periodText}"
 					aria-haspopup="dialog"
 					popovertarget="{uid}-periods"
-					{disabled}>{periodText}</button
+					{disabled}
 				>
-				<div
-					bind:this={periodsPanel}
-					id="{uid}-periods"
-					class="trs-periods"
-					popover="auto"
-					role="dialog"
-					tabindex="-1"
-					aria-label={text.presetGroup}
-					onbeforetoggle={placePeriods}
-					ontoggle={onperiodstoggle}
-					onkeydown={onperiodskeydown}
-				>
-					<div class="trs-periods-grid">
-						{#each [text.presetGroup, text.currentGroup, text.rollingGroup] as heading (heading)}
-							<span class="trs-periods-heading" aria-hidden="true">{heading}</span>
-						{/each}
-						{#each periodRows as row (row[0].value)}
-							{#each row as cell (cell.value)}
-								<button
-									type="button"
-									class="trs-period"
-									aria-label={cell.label === cell.text ? undefined : cell.label}
-									aria-pressed={selectValue === cell.value}
-									onclick={() => choosePeriod(cell.value)}>{cell.text}</button
-								>
-							{/each}
-						{/each}
-					</div>
-				</div>
+					{periodText}
+					<span class="trs-chevron" aria-hidden="true"></span>
+				</button>
 			{/if}
 			{#if collapsible}
 				<!-- The range text opens and closes the ruler: the biggest target in the bar. -->
@@ -1368,11 +1492,11 @@
 					title={open ? text.hideTimeline : text.showTimeline}
 					onclick={() => (expanded = !open)}
 				>
-					<span class="trs-disclosure-text">{rangeText}</span>
+					<span class="trs-disclosure-text">{shownText}</span>
 					<span class="trs-chevron" aria-hidden="true"></span>
 				</button>
 			{:else}
-				<strong class="trs-range-text" title={rangeText}>{rangeText}</strong>
+				<strong class="trs-range-text" title={shownText}>{shownText}</strong>
 			{/if}
 			<div class="trs-actions">
 				<button
@@ -1422,6 +1546,39 @@
 				</div>
 			</div>
 		</div>
+		{#if presets.length > 0}
+			<!-- The period picker's grid, in the top layer. Outside the bar, so scrolling it is not a swipe on the bar. -->
+			<div
+				bind:this={periodsPanel}
+				id="{uid}-periods"
+				class="trs-periods"
+				data-side={periodsSide}
+				popover="auto"
+				role="dialog"
+				tabindex="-1"
+				aria-label={text.presetGroup}
+				onbeforetoggle={placePeriods}
+				ontoggle={onperiodstoggle}
+				onkeydown={onperiodskeydown}
+			>
+				<div class="trs-periods-grid">
+					{#each [text.presetGroup, text.currentGroup, text.rollingGroup] as heading (heading)}
+						<span class="trs-periods-heading" aria-hidden="true">{heading}</span>
+					{/each}
+					{#each periodRows as row (row[0].value)}
+						{#each row as cell (cell.value)}
+							<button
+								type="button"
+								class="trs-period"
+								aria-label={cell.label === cell.text ? undefined : cell.label}
+								aria-pressed={selectValue === cell.value}
+								onclick={() => choosePeriod(cell.value)}>{cell.text}</button
+							>
+						{/each}
+					{/each}
+				</div>
+			</div>
+		{/if}
 	{/if}
 
 	<div class="trs-visually-hidden" role="status">{announcement}</div>
@@ -1491,6 +1648,15 @@
 		white-space: nowrap;
 	}
 
+	/* Its bar and timeline take vertical swipes themselves (they open and close the ruler), not the page. */
+	.trs[data-collapsible] .trs-toolbar {
+		touch-action: pan-x;
+	}
+
+	.trs[data-collapsible] .trs-track {
+		touch-action: none;
+	}
+
 	/* Collapsible: a floating card for use over a map or image. */
 	.trs[data-collapsible] {
 		padding: var(--trs-card-padding, 8px);
@@ -1516,10 +1682,11 @@
 		animation: trs-open 160ms ease-out;
 	}
 
+	/* Fades in, sliding out of the control that opened it: up by default, down with `--_slide`. */
 	@keyframes trs-open {
 		from {
 			opacity: 0;
-			translate: 0 6px;
+			translate: 0 var(--_slide, 6px);
 		}
 	}
 
@@ -1536,7 +1703,8 @@
 		align-items: center;
 		justify-content: center;
 		min-height: 30px;
-		padding: 2px 8px;
+		/* Room on both sides, so the hover background is a pill, not a tight box around the text. */
+		padding: 2px 12px;
 		border: 0;
 		border-radius: 8px;
 		background: transparent;
@@ -1546,8 +1714,11 @@
 		cursor: pointer;
 	}
 
-	.trs-disclosure:hover {
-		background: var(--_hover);
+	/* Hover styles only where there is hover: touch screens would keep them after a tap. */
+	@media (hover: hover) {
+		.trs-disclosure:hover {
+			background: var(--_hover);
+		}
 	}
 
 	.trs-disclosure:focus-visible {
@@ -1560,20 +1731,43 @@
 		text-overflow: ellipsis;
 	}
 
+	/* Two sides of a square, turned to point up (45deg) or down (225deg). */
 	.trs-chevron {
 		flex: none;
 		width: 7px;
 		height: 7px;
 		border-top: 2px solid currentColor;
 		border-left: 2px solid currentColor;
+		/* Turns about the middle of the drawn corner, which `translate` puts in the middle of
+		   the box: it stays in place in every direction, and while turning. */
+		transform-origin: 30% 30%;
+		translate: 20% 20%;
 		rotate: 45deg;
-		translate: 0 2px;
 		transition: rotate 160ms ease;
 	}
 
 	.trs-disclosure[aria-expanded='true'] .trs-chevron {
 		rotate: 225deg;
-		translate: 0 -2px;
+	}
+
+	/* The period picker's chevron points to where its list opens (see `periodsSide`) and turns
+	   while it is open; clockwise on opening, like the label's. */
+	.trs-period-picker[data-side='below'] .trs-chevron {
+		rotate: 225deg;
+	}
+
+	.trs:has(.trs-periods:popover-open) .trs-period-picker[data-side='below'] .trs-chevron {
+		rotate: 405deg;
+	}
+
+	.trs:has(.trs-periods:popover-open) .trs-period-picker[data-side='above'] .trs-chevron {
+		rotate: 225deg;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.trs-chevron {
+			transition: none;
+		}
 	}
 
 	.trs-actions {
@@ -1616,9 +1810,11 @@
 		background: transparent;
 	}
 
-	.trs-button:hover:not(:disabled, [aria-pressed='true']),
-	.trs-segment:hover:not(:disabled, [aria-pressed='true']) {
-		background: var(--_hover);
+	@media (hover: hover) {
+		.trs-button:hover:not(:disabled, [aria-pressed='true']),
+		.trs-segment:hover:not(:disabled, [aria-pressed='true']) {
+			background: var(--_hover);
+		}
 	}
 
 	.trs-segment[aria-pressed='true'],
@@ -1682,17 +1878,13 @@
 	/* The period dropdown replaces the preset buttons on narrow widths. */
 	.trs-period-picker {
 		display: none;
+		gap: 6px;
+		align-items: center;
 		min-height: 30px;
-		padding: 4px 26px 4px 10px;
+		padding: 4px 10px;
 		border: 1px solid var(--_border);
 		border-radius: 8px;
-		/* A small chevron drawn with two gradients, so it follows the text colour. */
-		background:
-			linear-gradient(45deg, transparent 50%, currentColor 50%) calc(100% - 15px) 55% / 5px 5px
-				no-repeat,
-			linear-gradient(135deg, currentColor 50%, transparent 50%) calc(100% - 10px) 55% / 5px 5px
-				no-repeat,
-			var(--_surface);
+		background: var(--_surface);
 		color: inherit;
 		font: inherit;
 		line-height: 1.2;
@@ -1709,8 +1901,10 @@
 		color: var(--_accent-contrast);
 	}
 
-	.trs-period-picker:hover:not(:disabled, [data-active]) {
-		background-color: var(--_hover);
+	@media (hover: hover) {
+		.trs-period-picker:hover:not(:disabled, [data-active]) {
+			background-color: var(--_hover);
+		}
 	}
 
 	.trs-period-picker:focus-visible {
@@ -1738,6 +1932,21 @@
 		font-size: var(--trs-font-size, 13px);
 	}
 
+	/* Opens like the collapsible ruler. */
+	.trs-periods:popover-open {
+		animation: trs-open 160ms ease-out;
+	}
+
+	.trs-periods[data-side='below'] {
+		--_slide: -6px;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.trs-periods:popover-open {
+			animation: none;
+		}
+	}
+
 	.trs-periods-grid {
 		display: grid;
 		grid-template-columns: repeat(3, auto);
@@ -1763,8 +1972,10 @@
 		cursor: pointer;
 	}
 
-	.trs-period:hover {
-		background: var(--_hover);
+	@media (hover: hover) {
+		.trs-period:hover {
+			background: var(--_hover);
+		}
 	}
 
 	.trs-period:focus-visible {
@@ -1790,7 +2001,7 @@
 		}
 	}
 
-	/* Narrow: all controls in one row — dropdown · range text (up to two lines) · buttons. */
+	/* Narrow: all controls in one row — range text (up to two lines, centered) · dropdown. */
 	@container (max-width: 680px) {
 		/* The presets give way to the dropdown. */
 		.trs-preset-buttons,
@@ -1799,12 +2010,16 @@
 		}
 
 		.trs-period-picker {
-			display: block;
+			display: flex;
 		}
 
+		/* The empty first column mirrors the last, so the range text sits in the middle of the
+		   toolbar; a text too long for that eats into the empty column first. */
 		.trs-toolbar {
-			flex-wrap: nowrap;
-			gap: 8px;
+			display: grid;
+			grid-template-columns: 1fr auto 1fr;
+			grid-template-areas: '. text end';
+			gap: 0;
 		}
 
 		.trs-range-text {
@@ -1822,21 +2037,17 @@
 			line-clamp: 2;
 		}
 
-		/* The date range on the left, one dropdown with every choice on the right. */
+		/* The date range in the middle, one dropdown with every choice on the right. */
 		.trs-range-text {
-			order: -1;
-			flex: 1 1 0;
-			text-align: start;
+			grid-area: text;
 		}
 
-		.trs-disclosure {
-			justify-content: flex-start;
-			padding-inline: 4px;
-		}
-
-		.trs-period-picker {
-			flex: none;
-			margin-inline-start: auto;
+		/* Without presets, the buttons take the dropdown's place. */
+		.trs-period-picker,
+		.trs-actions {
+			grid-area: end;
+			justify-self: end;
+			margin-inline-start: 8px;
 		}
 
 		/* "This …", "Last …" and zoom live in the dropdown (and the wheel / pinch / keys). */
@@ -1854,7 +2065,7 @@
 		border-radius: var(--_radius);
 		background: var(--_track);
 		cursor: grab;
-		/* Horizontal drags belong to the timeline; vertical swipes still scroll the page. */
+		/* Horizontal drags belong to the timeline; vertical swipes still scroll the page (on a collapsible card, they close it). */
 		touch-action: pan-y;
 		user-select: none;
 		-webkit-user-select: none;
@@ -2012,12 +2223,21 @@
 			box-shadow 120ms ease;
 	}
 
-	.trs-handle:hover .trs-knob,
+	/* Grown while dragged; on hover too, where there is hover (a tap would leave it grown). */
 	.trs-handle-active .trs-knob {
 		scale: 1.2;
 		box-shadow:
 			0 1px 2px rgb(15 23 42 / 0.18),
 			0 0 0 4px color-mix(in srgb, var(--_accent) 18%, transparent);
+	}
+
+	@media (hover: hover) {
+		.trs-handle:hover .trs-knob {
+			scale: 1.2;
+			box-shadow:
+				0 1px 2px rgb(15 23 42 / 0.18),
+				0 0 0 4px color-mix(in srgb, var(--_accent) 18%, transparent);
+		}
 	}
 
 	.trs-handle:focus-visible {

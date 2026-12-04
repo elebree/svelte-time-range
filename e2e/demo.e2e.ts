@@ -196,7 +196,7 @@ test.describe('on a phone', () => {
 		});
 	});
 
-	test('the toolbar is one row: range text on the left, one dropdown on the right', async ({
+	test('the toolbar is one row: range text in the middle, one dropdown on the right', async ({
 		page
 	}) => {
 		await expect(picker(page)).toBeVisible();
