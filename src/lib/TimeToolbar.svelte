@@ -101,11 +101,13 @@
 
 	/** The picker's rows: per period, the period around the selection, the current one, the last one. */
 	const periodRows = $derived(
-		presets.map((preset) => [
-			{ value: preset, text: text.presets[preset], label: text.presets[preset] },
-			{ value: `this:${preset}`, text: text.current[preset], label: text.current[preset] },
-			{ value: `last:${preset}`, text: windowLengths[preset], label: text.rolling[preset] }
-		])
+		presets
+			.map((preset) => [
+				{ value: preset, text: text.presets[preset], label: text.presets[preset] },
+				{ value: `this:${preset}`, text: text.current[preset], label: text.current[preset] },
+				{ value: `last:${preset}`, text: windowLengths[preset], label: text.rolling[preset] }
+			])
+			.reverse()
 	);
 
 	/**

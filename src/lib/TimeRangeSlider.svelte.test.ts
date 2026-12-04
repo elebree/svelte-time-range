@@ -220,14 +220,14 @@ describe('rendering', () => {
 			const texts = (selector: string) =>
 				[...container.querySelectorAll(selector)].map((el) => el.textContent?.trim());
 			expect(texts('.trs-periods-heading')).toEqual(['Period', 'Current', 'Recent']);
-			// The Recent column names only the length; its buttons keep the full name.
+			// Longest period first. The Recent column names only the length; its buttons keep the full name.
 			expect(texts('.trs-period').filter((_, i) => i % 3 === 2)).toEqual([
-				'1 hour',
-				'24 hours',
-				'7 days',
-				'30 days',
+				'12 months',
 				'90 days',
-				'12 months'
+				'30 days',
+				'7 days',
+				'24 hours',
+				'1 hour'
 			]);
 			await expect
 				.element(page.getByRole('button', { name: 'Last 7 days' }))
@@ -253,9 +253,9 @@ describe('rendering', () => {
 			await userEvent.keyboard('{ArrowRight}');
 			expect(document.activeElement?.textContent?.trim()).toBe('This month');
 			await userEvent.keyboard('{ArrowDown}');
-			expect(document.activeElement?.textContent?.trim()).toBe('This quarter');
+			expect(document.activeElement?.textContent?.trim()).toBe('This week');
 			await userEvent.keyboard('{ArrowRight}');
-			expect(document.activeElement?.textContent?.trim()).toBe('90 days');
+			expect(document.activeElement?.textContent?.trim()).toBe('7 days');
 		});
 
 		it('closes with Escape, leaving a collapsible ruler open', async () => {
