@@ -518,11 +518,20 @@ export class TimeRangeState {
 		this.commit();
 	}
 
+	/**
+	 * The previous (-1) or next (1) period of the same length, and whether it lies within
+	 * `min` / `max` (else `shift` stays put).
+	 */
+	adjacent(direction: 1 | -1): { start: number; end: number; within: boolean } {
+		const [a, b] = adjacentRange(this.zone, this.start, this.end, direction, this.firstDay);
+		return { start: a, end: b, within: a >= this.lowerBound && b <= this.upperBound };
+	}
+
 	/** Moves the range to the previous (-1) or next (1) period of the same length. */
 	shift(direction: 1 | -1) {
 		this.finishAnimation();
-		const [a, b] = adjacentRange(this.zone, this.start, this.end, direction, this.firstDay);
-		if (a < this.lowerBound || b > this.upperBound) return;
+		const { start: a, end: b, within } = this.adjacent(direction);
+		if (!within) return;
 		this.animateTo({ start: a, end: b, ...this.revealed(this.view, a, b) });
 		this.commit();
 	}

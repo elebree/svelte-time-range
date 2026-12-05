@@ -294,6 +294,17 @@
 		if (event.detail === 0) return;
 		event.preventDefault();
 	}
+
+	/**
+	 * The previous and next periods, for the step buttons of a closed ruler on phones: named by
+	 * where they go ("Mar 2025"), and disabled beyond `min` / `max`.
+	 */
+	const steps = $derived(
+		([-1, 1] as const).map((direction) => {
+			const { start, end, within } = range.adjacent(direction);
+			return { direction, name: range.textOf(start, end), within };
+		})
+	);
 </script>
 
 <div {...rest} class="trs-toolbar" data-collapsible={collapsible || undefined}>
@@ -312,6 +323,24 @@
 				<path d="M5 2h6M8 9v5" />
 			</svg>
 		</button>
+	{:else if collapsible}
+		<!-- On phones (touch, narrow), while the ruler is closed: the previous and next period,
+		     without opening it. Just icons; each is named by the period it goes to. -->
+		<div class="trs-steps" data-active={selectValue !== '' || undefined}>
+			{#each steps as { direction, name, within } (direction)}
+				<button
+					type="button"
+					class="trs-step"
+					aria-label={name}
+					disabled={disabled || !within}
+					onclick={() => range.shift(direction)}
+				>
+					<svg viewBox="0 0 16 16" aria-hidden="true">
+						<path d={direction < 0 ? 'M10 3.5 5.5 8l4.5 4.5' : 'M6 3.5l4.5 4.5L6 12.5'} />
+					</svg>
+				</button>
+			{/each}
+		</div>
 	{/if}
 	{#if presets.length > 0}
 		<!-- Buttons where there is room, a dropdown on narrow widths (CSS container query). -->
@@ -494,9 +523,9 @@
 		touch-action: pan-x;
 	}
 
-	/* The pin: a quiet icon, tilted while a press outside closes the ruler, upright and filled
-	   in the accent while pinned. */
-	.trs-pin {
+	/* Icon buttons at the start of a collapsible bar: the pin, or previous and next. */
+	.trs-pin,
+	.trs-step {
 		display: inline-flex;
 		flex: none;
 		align-items: center;
@@ -507,11 +536,12 @@
 		border: 0;
 		border-radius: 8px;
 		background: transparent;
-		color: var(--_muted);
+		color: inherit;
 		cursor: pointer;
 	}
 
-	.trs-pin svg {
+	.trs-pin svg,
+	.trs-step svg {
 		width: 16px;
 		height: 16px;
 		fill: none;
@@ -519,6 +549,15 @@
 		stroke-width: 1.5;
 		stroke-linecap: round;
 		stroke-linejoin: round;
+	}
+
+	/* The pin: tilted and muted while a press outside closes the ruler, upright and filled in
+	   the accent while pinned. */
+	.trs-pin {
+		color: var(--_muted);
+	}
+
+	.trs-pin svg {
 		rotate: 45deg;
 		transition: rotate 160ms ease;
 	}
@@ -535,15 +574,81 @@
 		fill: currentColor;
 	}
 
-	@media (hover: hover) {
-		.trs-pin:hover {
-			background: var(--_hover);
+	/* Previous and next: on phones only (see below). One button with two sides, bordered like
+	   the period picker across the bar, and as high. */
+	.trs-steps {
+		display: none;
+		border: 1px solid var(--_border);
+		border-radius: 8px;
+		background: var(--_surface);
+	}
+
+	.trs-step {
+		width: 34px;
+		height: 28px;
+		border-radius: 7px 0 0 7px;
+	}
+
+	.trs-step + .trs-step {
+		border-left: 1px solid var(--_border);
+		border-radius: 0 7px 7px 0;
+	}
+
+	.trs-step svg {
+		stroke-width: 2;
+	}
+
+	.trs-step:disabled {
+		cursor: default;
+	}
+
+	.trs-step:disabled svg {
+		opacity: 0.4;
+	}
+
+	/* Filled in the accent like the period picker, while it is (a predefined range). */
+	.trs-steps[data-active] {
+		border-color: var(--_accent);
+		background: var(--_accent);
+		color: var(--_accent-contrast);
+	}
+
+	.trs-steps[data-active] .trs-step + .trs-step {
+		border-left-color: color-mix(in srgb, var(--_accent-contrast) 40%, var(--_accent));
+	}
+
+	.trs-steps[data-active] .trs-step:focus-visible {
+		outline-color: var(--_accent-contrast);
+	}
+
+	@media (pointer: coarse) {
+		@container (max-width: 680px) {
+			.trs-steps {
+				display: flex;
+			}
 		}
 	}
 
-	.trs-pin:focus-visible {
+	@media (hover: hover) {
+		.trs-pin:hover,
+		.trs-step:hover:not(:disabled) {
+			background: var(--_hover);
+		}
+
+		.trs-steps[data-active] .trs-step:hover:not(:disabled) {
+			background: color-mix(in srgb, var(--_accent-contrast) 15%, var(--_accent));
+		}
+	}
+
+	.trs-pin:focus-visible,
+	.trs-step:focus-visible {
 		outline: 2px solid var(--_accent);
 		outline-offset: 1px;
+	}
+
+	/* Inside the pair, so the outline does not cover the other side. */
+	.trs-step:focus-visible {
+		outline-offset: -2px;
 	}
 
 	@media (prefers-reduced-motion: reduce) {
@@ -918,6 +1023,11 @@
 			height: 36px;
 		}
 
+		.trs-step {
+			width: 40px;
+			height: 34px;
+		}
+
 		.trs-period-picker {
 			--_row: 34px;
 		}
@@ -970,7 +1080,8 @@
 			grid-area: text;
 		}
 
-		.trs-pin {
+		.trs-pin,
+		.trs-steps {
 			grid-area: start;
 			justify-self: start;
 		}

@@ -386,6 +386,28 @@ test.describe('on a phone', () => {
 		await expect(main(page).locator('.trs-grabber')).toHaveCount(0);
 	});
 
+	test('a closed map overlay steps to the previous and next period from its bar', async ({
+		page
+	}) => {
+		const overlay = page.getByTestId('overlay');
+		const text = overlay.locator('.trs-disclosure');
+		const previous = overlay.getByRole('button', { name: 'Mar 2025', exact: true });
+		const next = overlay.getByRole('button', { name: 'May 2025', exact: true });
+		await text.scrollIntoViewIfNeeded();
+		await expect(previous).toBeVisible();
+		await expect(next).toBeVisible();
+		// At the start of the bar, before the range text.
+		const box = (await next.boundingBox())!;
+		expect(box.x + box.width).toBeLessThanOrEqual((await text.boundingBox())!.x);
+		await next.tap();
+		await expect(page.getByTestId('from')).toHaveAttribute('datetime', '2025-05-01T00:00:00.000Z');
+		await expect(text).toHaveText('May 2025');
+		// Open, the pin takes their place.
+		await text.tap();
+		await expect(overlay.locator('.trs-steps')).toHaveCount(0);
+		await expect(overlay.getByRole('button', { name: 'Timeline' })).toBeVisible();
+	});
+
 	test('the map overlay opens from its bar and closes on a tap on the map', async ({ page }) => {
 		const overlay = page.getByTestId('overlay');
 		const toggle = overlay.locator('.trs-disclosure');

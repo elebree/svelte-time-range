@@ -785,6 +785,33 @@ describe('ruler mode', () => {
 			getComputedStyle(container.querySelector(selector)!).display;
 		expect(display('.trs-disclosure .trs-chevron')).not.toBe('none');
 		expect(display('.trs-grabber')).toBe('none');
+		expect(display('.trs-steps')).toBe('none');
+	});
+
+	it('names the previous and next buttons of a closed ruler by the period they go to', async () => {
+		// Shown on phones only (e2e); here they are clicked from code.
+		const { container, lastChange } = setup({
+			ruler: 'collapsible',
+			max: new Date(Date.UTC(2025, 4, 1))
+		});
+		const steps = () => [...container.querySelectorAll<HTMLButtonElement>('.trs-step')];
+		expect(steps().map((button) => button.ariaLabel)).toEqual(['Mar 2025', 'May 2025']);
+		// Filled like the period picker.
+		const background = (selector: string) =>
+			getComputedStyle(container.querySelector(selector)!).backgroundColor;
+		expect(background('.trs-steps')).toBe(background('.trs-period-picker'));
+		// May lies beyond `max`.
+		expect(steps().map((button) => button.disabled)).toEqual([false, true]);
+		steps()[0]!.click();
+		expect(lastChange()).toEqual(['2025-03-01T00:00:00.000Z', '2025-04-01T00:00:00.000Z', 'month']);
+		await expect
+			.poll(() => steps().map((button) => button.ariaLabel))
+			.toEqual(['Feb 2025', 'Apr 2025']);
+		expect(steps().map((button) => button.disabled)).toEqual([false, false]);
+		// Open, the pin takes their place.
+		container.querySelector<HTMLElement>('.trs-disclosure')!.click();
+		await expect.poll(() => steps()).toHaveLength(0);
+		await expect.element(page.getByRole('button', { name: 'Timeline' })).toBeVisible();
 	});
 
 	it('puts the pin in the empty first column on narrow widths', async () => {
