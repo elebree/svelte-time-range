@@ -606,6 +606,15 @@
 		rotate: 225deg;
 	}
 
+	/* On phones (touch, narrow), the sheet's grabber shows that the bar pulls open and shut. */
+	@media (pointer: coarse) {
+		@container (max-width: 680px) {
+			.trs-disclosure .trs-chevron {
+				display: none;
+			}
+		}
+	}
+
 	@media (prefers-reduced-motion: reduce) {
 		.trs-chevron {
 			transition: none;

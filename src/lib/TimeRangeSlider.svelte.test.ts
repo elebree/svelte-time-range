@@ -777,6 +777,16 @@ describe('ruler mode', () => {
 		await expect.poll(() => pin.elements()).toHaveLength(0);
 	});
 
+	it('keeps the chevron, and shows no grabber, for a mouse even when narrow', async () => {
+		// The grabber replaces the chevron on touch screens (e2e, on a phone).
+		const { container } = setup({ ruler: 'collapsible', style: 'width: 360px' });
+		await expect.element(disclosure()).toBeVisible();
+		const display = (selector: string) =>
+			getComputedStyle(container.querySelector(selector)!).display;
+		expect(display('.trs-disclosure .trs-chevron')).not.toBe('none');
+		expect(display('.trs-grabber')).toBe('none');
+	});
+
 	it('puts the pin in the empty first column on narrow widths', async () => {
 		const { container } = setup({ ruler: 'collapsible', expanded: true, style: 'width: 360px' });
 		const pin = page.getByRole('button', { name: 'Timeline' });

@@ -353,6 +353,39 @@ test.describe('on a phone', () => {
 		expect(await page.evaluate(() => window.scrollY)).toBe(scrollY);
 	});
 
+	test('the map overlay shows a grabber instead of the chevron, and pulls open from it', async ({
+		page
+	}) => {
+		const overlay = page.getByTestId('overlay');
+		const grabber = overlay.locator('.trs-grabber');
+		await grabber.scrollIntoViewIfNeeded();
+		await expect(grabber).toBeVisible();
+		await expect(overlay.locator('.trs-disclosure .trs-chevron')).toBeHidden();
+		// Along the top edge of the card, above the toolbar.
+		const card = (await overlay.boundingBox())!;
+		const strip = (await grabber.boundingBox())!;
+		expect(Math.abs(strip.y - card.y)).toBeLessThan(2);
+		expect(strip.y + strip.height).toBeLessThanOrEqual(
+			(await overlay.locator('.trs-toolbar').boundingBox())!.y
+		);
+		// A real touch on it pulls the sheet open.
+		const x = strip.x + strip.width / 2;
+		const y = strip.y + strip.height / 2;
+		const cdp = await page.context().newCDPSession(page);
+		const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', dy = 0) =>
+			cdp.send('Input.dispatchTouchEvent', {
+				type,
+				touchPoints: type === 'touchEnd' ? [] : [{ x, y: y + dy }]
+			});
+		await touch('touchStart');
+		for (let i = 1; i <= 10; i++) await touch('touchMove', -8 * i);
+		await touch('touchEnd');
+		await expect(overlay.locator('.trs-disclosure')).toHaveAttribute('aria-expanded', 'true');
+		await expect(overlay.locator('.trs-track')).toBeVisible();
+		// The main slider is not collapsible: no grabber.
+		await expect(main(page).locator('.trs-grabber')).toHaveCount(0);
+	});
+
 	test('the map overlay opens from its bar and closes on a tap on the map', async ({ page }) => {
 		const overlay = page.getByTestId('overlay');
 		const toggle = overlay.locator('.trs-disclosure');

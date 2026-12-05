@@ -350,6 +350,11 @@
 		/>
 	{/if}
 
+	{#if collapsible}
+		<!-- On phones, a grabber at the top of the sheet says it can be pulled; it pulls like the bar. -->
+		<div class="trs-grabber" aria-hidden="true" {...pullHandlers}></div>
+	{/if}
+
 	<div class="trs-visually-hidden" role="status">{range.announcement}</div>
 </div>
 
@@ -407,6 +412,43 @@
 	@container (max-width: 680px) {
 		.trs[data-collapsible] > :global(.trs-toolbar) {
 			order: -1;
+		}
+	}
+
+	/* The grabber: on phones (touch, narrow) only, where the toolbar's chevron gives way to it. */
+	.trs-grabber {
+		display: none;
+	}
+
+	@media (pointer: coarse) {
+		@container (max-width: 680px) {
+			/* A strip along the top edge of the sheet, with a short line in the middle. */
+			.trs-grabber {
+				display: block;
+				position: absolute;
+				top: 0;
+				right: 0;
+				left: 0;
+				height: 14px;
+				touch-action: none;
+			}
+
+			.trs-grabber::before {
+				content: '';
+				position: absolute;
+				top: 5px;
+				left: 50%;
+				width: 32px;
+				height: 4px;
+				border-radius: 2px;
+				background: color-mix(in srgb, var(--_muted) 55%, transparent);
+				translate: -50% 0;
+			}
+
+			/* Room for the grabber above the toolbar. */
+			.trs[data-collapsible] > :global(.trs-toolbar) {
+				margin-top: 6px;
+			}
 		}
 	}
 
