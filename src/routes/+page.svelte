@@ -55,7 +55,6 @@
 	let chart: 'none' | 'bar' | 'line' = $state('bar');
 	let bounded = $state(false);
 	let disabled = $state(false);
-	let mapRuler: 'popover' | 'toggle' = $state('popover');
 	let theme: (typeof THEMES)[number] = $state('auto');
 	let log: (TimeRangeChange & { id: number })[] = $state([]);
 	let slider: ReturnType<typeof TimeRangeSlider> | undefined = $state();
@@ -376,19 +375,12 @@
 	<section class="card" aria-labelledby="map-title">
 		<h2 id="map-title">Over a map</h2>
 		<p class="help">
-			With <code>ruler="popover"</code> or <code>ruler="toggle"</code> the slider is a compact bar;
-			tap the range text to open the ruler. A popover closes on a tap on the map, a toggle stays
-			open while you pan. The dots are the incidents inside the range; they follow
-			<code>draft</code>, so they change while the range is dragged or slides to a preset.
+			With <code>ruler="collapsible"</code> the slider is a compact bar; tap the range text (or pull
+			the bar up) to open the ruler. It closes on a tap on the map, unless you pin it with the pin
+			at the start of the bar: then it stays open while you pan. The dots are the incidents inside
+			the range; they follow <code>draft</code>, so they change while the range is dragged or slides
+			to a preset.
 		</p>
-		<div class="segmented map-mode" role="radiogroup" aria-label="Ruler">
-			{#each ['popover', 'toggle'] as const as option (option)}
-				<label class:active={mapRuler === option}>
-					<input type="radio" name="map-ruler" value={option} bind:group={mapRuler} />
-					{option[0].toUpperCase() + option.slice(1)}
-				</label>
-			{/each}
-		</div>
 		<div class="map">
 			<svg viewBox="0 0 1000 420" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
 				<path class="water" d="M690 0h310v170c-60 30-120 10-170-30s-110-60-140-140z" />
@@ -415,7 +407,7 @@
 					data={chart === 'none' ? undefined : incidentTimes}
 					chart={chart === 'line' ? 'line' : 'bar'}
 					valueLabel="incidents"
-					ruler={mapRuler}
+					ruler="collapsible"
 					data-testid="overlay"
 				/>
 			</div>
@@ -729,10 +721,6 @@
 		color: var(--muted);
 		font-size: 13px;
 		line-height: 1.5;
-	}
-
-	.map-mode {
-		margin-bottom: 12px;
 	}
 
 	.ruler-row {

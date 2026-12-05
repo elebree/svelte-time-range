@@ -365,4 +365,22 @@ test.describe('on a phone', () => {
 		await page.touchscreen.tap(map.x + 30, map.y + 30);
 		await expect(overlay.locator('.trs-track')).toBeHidden();
 	});
+
+	test('the pin keeps the map overlay open on a tap on the map', async ({ page }) => {
+		const overlay = page.getByTestId('overlay');
+		const toggle = overlay.locator('.trs-disclosure');
+		const pin = overlay.getByRole('button', { name: 'Timeline' });
+		await toggle.scrollIntoViewIfNeeded();
+		await expect(pin).toBeHidden();
+		await toggle.tap();
+		await pin.tap();
+		await expect(pin).toHaveAttribute('aria-pressed', 'true');
+		const map = (await page.locator('.map').boundingBox())!;
+		await page.touchscreen.tap(map.x + 30, map.y + 30);
+		await expect(overlay.locator('.trs-track')).toBeVisible();
+		// Unpinned, the next tap on the map closes it.
+		await pin.tap();
+		await page.touchscreen.tap(map.x + 30, map.y + 30);
+		await expect(overlay.locator('.trs-track')).toBeHidden();
+	});
 });

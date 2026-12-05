@@ -4,7 +4,7 @@
 	below it. The timeline alone is TimeRuler; see there for pointer and keyboard input.
 
 	- While dragging, the range text already shows where the range will land.
-	- With `ruler` other than `'always'`, the slider is a compact card with just the toolbar; its
+	- With `ruler="collapsible"`, the slider is a compact card with just the toolbar; its
 	  range text (or pulling the bar up) opens the ruler. On narrow widths the toolbar sits on top
 	  of the ruler, as a sheet.
 
@@ -29,6 +29,7 @@
 		toolbar = true,
 		ruler = 'always',
 		expanded = $bindable(false),
+		pinned = $bindable(false),
 		snapThreshold,
 		data,
 		chart,
@@ -68,7 +69,7 @@
 
 	let root: HTMLDivElement | undefined = $state();
 	/** The range text opens and closes the ruler. */
-	const collapsible = $derived(ruler !== 'always');
+	const collapsible = $derived(ruler === 'collapsible');
 	/** The ruler is shown: always, unless collapsible and closed. */
 	const open = $derived(!collapsible || expanded);
 
@@ -78,9 +79,9 @@
 		root?.querySelector<HTMLElement>('.trs-disclosure')?.focus();
 	}
 
-	// As a popover, pressing anywhere outside the open control (on the map) closes it again.
+	// Unless pinned, pressing anywhere outside the open control (on the map) closes it again.
 	$effect(() => {
-		if (ruler !== 'popover' || !open) return;
+		if (!collapsible || pinned || !open) return;
 		return on(document, 'pointerdown', (event) => {
 			if (root && !root.contains(event.target as Node)) expanded = false;
 		});
@@ -339,7 +340,14 @@
 	<!-- A collapsible ruler needs the toolbar: its range text is the toggle. -->
 	{#if toolbar || collapsible}
 		<!-- On a collapsible card, pulling the bar opens or closes the ruler: a touch shortcut for the range text button. -->
-		<TimeToolbar {presets} {collapsible} bind:expanded controls="{uid}-ruler" {...pullHandlers} />
+		<TimeToolbar
+			{presets}
+			{collapsible}
+			bind:expanded
+			bind:pinned
+			controls="{uid}-ruler"
+			{...pullHandlers}
+		/>
 	{/if}
 
 	<div class="trs-visually-hidden" role="status">{range.announcement}</div>

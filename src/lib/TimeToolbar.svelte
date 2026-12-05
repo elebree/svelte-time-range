@@ -1,7 +1,8 @@
 <!--
 	@component
 	Internal: the bar of TimeRangeSlider. Preset buttons (on narrow widths, one period picker), the
-	range text, and the current period, "last …" and zoom buttons. Works on the slider's state.
+	range text, and the current period, "last …" and zoom buttons; with a collapsible ruler, its
+	pin while it is open. Works on the slider's state.
 -->
 <script lang="ts">
 	import type { HTMLAttributes } from 'svelte/elements';
@@ -14,10 +15,19 @@
 		collapsible: boolean;
 		/** With `collapsible`: the ruler is open. */
 		expanded: boolean;
+		/** With `collapsible`: the ruler stays open on a press outside. */
+		pinned: boolean;
 		controls: string;
 	}
 
-	let { presets, collapsible, expanded = $bindable(), controls, ...rest }: Props = $props();
+	let {
+		presets,
+		collapsible,
+		expanded = $bindable(),
+		pinned = $bindable(),
+		controls,
+		...rest
+	}: Props = $props();
 
 	const range = getTimeRangeState()!;
 	const text = $derived(range.text);
@@ -287,6 +297,22 @@
 </script>
 
 <div {...rest} class="trs-toolbar" data-collapsible={collapsible || undefined}>
+	{#if collapsible && expanded}
+		<!-- Pinned, the open ruler stays open while the user works elsewhere (pans a map). Just an
+		     icon; its name is the timeline's, pressed or not. -->
+		<button
+			type="button"
+			class="trs-pin"
+			aria-pressed={pinned}
+			aria-label={text.timeline}
+			onclick={() => (pinned = !pinned)}
+		>
+			<svg viewBox="0 0 16 16" aria-hidden="true">
+				<path class="trs-pin-head" d="M6.5 2v4L4 9h8L9.5 6V2z" />
+				<path d="M5 2h6M8 9v5" />
+			</svg>
+		</button>
+	{/if}
 	{#if presets.length > 0}
 		<!-- Buttons where there is room, a dropdown on narrow widths (CSS container query). -->
 		<div class="trs-segmented trs-preset-buttons" role="group" aria-label={text.presetGroup}>
@@ -466,6 +492,64 @@
 	/* Its bar takes vertical swipes itself (they open and close the ruler), not the page. */
 	.trs-toolbar[data-collapsible] {
 		touch-action: pan-x;
+	}
+
+	/* The pin: a quiet icon, tilted while a press outside closes the ruler, upright and filled
+	   in the accent while pinned. */
+	.trs-pin {
+		display: inline-flex;
+		flex: none;
+		align-items: center;
+		justify-content: center;
+		width: 30px;
+		height: 30px;
+		padding: 0;
+		border: 0;
+		border-radius: 8px;
+		background: transparent;
+		color: var(--_muted);
+		cursor: pointer;
+	}
+
+	.trs-pin svg {
+		width: 16px;
+		height: 16px;
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 1.5;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+		rotate: 45deg;
+		transition: rotate 160ms ease;
+	}
+
+	.trs-pin[aria-pressed='true'] {
+		color: var(--_accent);
+	}
+
+	.trs-pin[aria-pressed='true'] svg {
+		rotate: 0deg;
+	}
+
+	.trs-pin[aria-pressed='true'] .trs-pin-head {
+		fill: currentColor;
+	}
+
+	@media (hover: hover) {
+		.trs-pin:hover {
+			background: var(--_hover);
+		}
+	}
+
+	.trs-pin:focus-visible {
+		outline: 2px solid var(--_accent);
+		outline-offset: 1px;
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.trs-pin svg {
+			transition: none;
+		}
 	}
 
 	/* The range text as the toggle: same look, plus a chevron pointing where the ruler goes. */
@@ -820,6 +904,11 @@
 			min-height: 36px;
 		}
 
+		.trs-pin {
+			width: 36px;
+			height: 36px;
+		}
+
 		.trs-period-picker {
 			--_row: 34px;
 		}
@@ -842,12 +931,13 @@
 			display: flex;
 		}
 
-		/* The empty first column mirrors the last, so the range text sits in the middle of the
-		   toolbar; a text too long for that eats into the empty column first. */
+		/* The first column (empty, or the pin of an open collapsible ruler) mirrors the last, so
+		   the range text sits in the middle of the toolbar; a text too long for that eats into
+		   the first column first. */
 		.trs-toolbar {
 			display: grid;
 			grid-template-columns: 1fr auto 1fr;
-			grid-template-areas: '. text end';
+			grid-template-areas: 'start text end';
 			gap: 0;
 		}
 
@@ -869,6 +959,11 @@
 		/* The date range in the middle, one dropdown with every choice on the right. */
 		.trs-range-text {
 			grid-area: text;
+		}
+
+		.trs-pin {
+			grid-area: start;
+			justify-self: start;
 		}
 
 		/* Without presets, the buttons take the dropdown's place. */

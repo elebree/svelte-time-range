@@ -251,7 +251,7 @@ describe('rendering', () => {
 		});
 
 		it('closes with Escape, leaving a collapsible ruler open', async () => {
-			setup({ ...narrow, ruler: 'toggle', expanded: true });
+			setup({ ...narrow, ruler: 'collapsible', expanded: true });
 			await picker().click();
 			expect(periods().matches(':popover-open')).toBe(true);
 			await userEvent.keyboard('{Escape}');
@@ -713,7 +713,7 @@ describe('ruler mode', () => {
 	const disclosure = () => page.getByRole('button', { name: 'Apr 2025' });
 
 	it('shows only the toolbar until the range text is pressed', async () => {
-		const { container } = setup({ ruler: 'popover' });
+		const { container } = setup({ ruler: 'collapsible' });
 		const ruler = container.querySelector<HTMLElement>('.trs-ruler')!;
 		await expect.element(disclosure()).toHaveAttribute('aria-expanded', 'false');
 		expect(ruler.hidden).toBe(true);
@@ -724,10 +724,10 @@ describe('ruler mode', () => {
 		await expect.element(slider('Start')).toBeVisible();
 	});
 
-	it.each(['popover', 'toggle'] as const)(
-		'%s closes with Escape, returning focus to the range text',
-		async (ruler) => {
-			setup({ ruler, expanded: true });
+	it.each([false, true])(
+		'closes with Escape, returning focus to the range text (pinned: %s)',
+		async (pinned) => {
+			setup({ ruler: 'collapsible', expanded: true, pinned });
 			await expect.element(slider('Start')).toBeVisible();
 			focus('Start');
 			await userEvent.keyboard('{Escape}');
@@ -736,8 +736,8 @@ describe('ruler mode', () => {
 		}
 	);
 
-	it('popover closes on a press outside, but not inside', async () => {
-		const { container } = setup({ ruler: 'popover', expanded: true });
+	it('closes on a press outside, but not inside', async () => {
+		const { container } = setup({ ruler: 'collapsible', expanded: true });
 		await expect.element(slider('Start')).toBeVisible();
 		const inside = container.querySelector('.trs-toolbar')!;
 		inside.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
@@ -746,14 +746,47 @@ describe('ruler mode', () => {
 		await expect.element(disclosure()).toHaveAttribute('aria-expanded', 'false');
 	});
 
-	it('toggle stays open on a press outside, and closes with the range text', async () => {
-		setup({ ruler: 'toggle' });
+	it('pinned, stays open on a press outside, and closes with the range text', async () => {
+		setup({ ruler: 'collapsible', pinned: true });
 		await disclosure().click();
 		await expect.element(slider('Start')).toBeVisible();
 		document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
 		await expect.element(disclosure()).toHaveAttribute('aria-expanded', 'true');
 		await disclosure().click();
 		await expect.element(disclosure()).toHaveAttribute('aria-expanded', 'false');
+	});
+
+	it('shows the pin at the start of the bar while open, and pins with it', async () => {
+		const { container } = setup({ ruler: 'collapsible' });
+		const pin = page.getByRole('button', { name: 'Timeline' });
+		expect(pin.elements()).toHaveLength(0);
+		await disclosure().click();
+		await expect.element(pin).toHaveAttribute('aria-pressed', 'false');
+		const left = (element: Element) => element.getBoundingClientRect().left;
+		expect(left(pin.element())).toBeLessThan(left(disclosure().element()));
+		expect(left(pin.element())).toBeLessThan(left(container.querySelector('.trs-preset-buttons')!));
+		await pin.click();
+		await expect.element(pin).toHaveAttribute('aria-pressed', 'true');
+		document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+		await expect.element(disclosure()).toHaveAttribute('aria-expanded', 'true');
+		// Unpinned, a press outside closes it again, and the pin goes with it.
+		await pin.click();
+		await expect.element(pin).toHaveAttribute('aria-pressed', 'false');
+		document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+		await expect.element(disclosure()).toHaveAttribute('aria-expanded', 'false');
+		await expect.poll(() => pin.elements()).toHaveLength(0);
+	});
+
+	it('puts the pin in the empty first column on narrow widths', async () => {
+		const { container } = setup({ ruler: 'collapsible', expanded: true, style: 'width: 360px' });
+		const pin = page.getByRole('button', { name: 'Timeline' });
+		await expect.element(pin).toBeVisible();
+		const toolbar = container.querySelector('.trs-toolbar')!.getBoundingClientRect();
+		const box = pin.element().getBoundingClientRect();
+		expect(Math.abs(box.left - toolbar.left)).toBeLessThan(2); // aligned left
+		expect(box.right).toBeLessThan(
+			container.querySelector('.trs-disclosure')!.getBoundingClientRect().left
+		);
 	});
 
 	/** Touches the middle of `target`, moves through `path` (offsets in px from there) and lifts. */
@@ -787,10 +820,10 @@ describe('ruler mode', () => {
 		);
 	const expanded = () => disclosure().element().getAttribute('aria-expanded');
 
-	it.each(['popover', 'toggle'] as const)(
-		'%s opens with a swipe up on its bar and closes with a swipe down',
-		async (ruler) => {
-			const { container } = setup({ ruler });
+	it.each([false, true])(
+		'opens with a swipe up on its bar and closes with a swipe down (pinned: %s)',
+		async (pinned) => {
+			const { container } = setup({ ruler: 'collapsible', pinned });
 			const bar = container.querySelector('.trs-toolbar')!;
 			swipe(disclosure().element(), 0, -40);
 			await expect.element(slider('Start')).toBeVisible();
@@ -805,10 +838,14 @@ describe('ruler mode', () => {
 		}
 	);
 
-	it.each(['popover', 'toggle'] as const)(
-		'%s closes with a swipe down on the ruler, leaving the range as it was',
-		async (ruler) => {
-			const { container, oninput, onchange } = setup({ ruler, expanded: true });
+	it.each([false, true])(
+		'closes with a swipe down on the ruler, leaving the range as it was (pinned: %s)',
+		async (pinned) => {
+			const { container, oninput, onchange } = setup({
+				ruler: 'collapsible',
+				expanded: true,
+				pinned
+			});
 			await expect.element(slider('Start')).toBeVisible();
 			// On the selection, slipping a little sideways: not a drag.
 			swipe(container.querySelector('.trs-selection')!, 4, 40);
@@ -846,7 +883,7 @@ describe('ruler mode', () => {
 		}
 
 		it('follows the finger, then settles open', async () => {
-			const { container } = setup({ ruler: 'toggle' });
+			const { container } = setup({ ruler: 'collapsible' });
 			const ruler = container.querySelector<HTMLElement>('.trs-ruler')!;
 			const touch = finger(container.querySelector('.trs-toolbar')!);
 			touch.move(-10); // past the slop: the pull starts here
@@ -865,7 +902,7 @@ describe('ruler mode', () => {
 		});
 
 		it('settles the way the finger last moved', async () => {
-			const { container } = setup({ ruler: 'toggle' });
+			const { container } = setup({ ruler: 'collapsible' });
 			const ruler = container.querySelector<HTMLElement>('.trs-ruler')!;
 			const touch = finger(container.querySelector('.trs-toolbar')!);
 			touch.move(-10);
@@ -877,7 +914,7 @@ describe('ruler mode', () => {
 		});
 
 		it('settles to the nearer end when the finger rests before lifting', async () => {
-			const { container } = setup({ ruler: 'toggle' });
+			const { container } = setup({ ruler: 'collapsible' });
 			const ruler = container.querySelector<HTMLElement>('.trs-ruler')!;
 			const touch = finger(container.querySelector('.trs-toolbar')!);
 			touch.move(-10);
@@ -891,11 +928,11 @@ describe('ruler mode', () => {
 		it('puts the toolbar on top of the ruler on narrow widths', async () => {
 			const top = (container: HTMLElement, selector: string) =>
 				container.querySelector(selector)!.getBoundingClientRect().top;
-			const wide = setup({ ruler: 'toggle', expanded: true });
+			const wide = setup({ ruler: 'collapsible', expanded: true });
 			await expect.element(slider('Start')).toBeVisible();
 			expect(top(wide.container, '.trs-ruler')).toBeLessThan(top(wide.container, '.trs-toolbar'));
 			wide.unmount();
-			const narrow = setup({ ruler: 'toggle', expanded: true, style: 'width: 360px' });
+			const narrow = setup({ ruler: 'collapsible', expanded: true, style: 'width: 360px' });
 			await expect.element(slider('Start')).toBeVisible();
 			expect(top(narrow.container, '.trs-toolbar')).toBeLessThan(
 				top(narrow.container, '.trs-ruler')
@@ -904,7 +941,7 @@ describe('ruler mode', () => {
 	});
 
 	it('keeps the ruler open for a drag along it that strays downwards', async () => {
-		const { container, oninput } = setup({ ruler: 'toggle', expanded: true });
+		const { container, oninput } = setup({ ruler: 'collapsible', expanded: true });
 		await expect.element(slider('Start')).toBeVisible();
 		// Sideways first, so a drag; then far down, which alone would be a swipe.
 		touchPath(container.querySelector('.trs-selection')!, [
@@ -919,7 +956,7 @@ describe('ruler mode', () => {
 	});
 
 	it('does not toggle back on a click that follows a swipe', async () => {
-		setup({ ruler: 'toggle' });
+		setup({ ruler: 'collapsible' });
 		swipe(disclosure().element(), 0, -40);
 		disclosure()
 			.element()
@@ -932,7 +969,7 @@ describe('ruler mode', () => {
 	});
 
 	it('toggles with the keyboard right after a swipe', async () => {
-		setup({ ruler: 'toggle' });
+		setup({ ruler: 'collapsible' });
 		swipe(disclosure().element(), 0, -40);
 		await expect.element(slider('Start')).toBeVisible();
 		(disclosure().element() as HTMLElement).focus();
@@ -941,7 +978,7 @@ describe('ruler mode', () => {
 	});
 
 	it('ignores sideways and short swipes, and the mouse', async () => {
-		setup({ ruler: 'toggle' });
+		setup({ ruler: 'collapsible' });
 		const target = disclosure().element();
 		swipe(target, 60, -40); // mostly sideways
 		swipe(target, 0, -10); // too short
@@ -951,7 +988,7 @@ describe('ruler mode', () => {
 	});
 
 	it('does not take a swipe in the period list for one on the bar', async () => {
-		setup({ ruler: 'toggle', expanded: true, style: 'width: 360px' });
+		setup({ ruler: 'collapsible', expanded: true, style: 'width: 360px' });
 		await picker().click();
 		await expect.element(page.getByRole('dialog')).toBeVisible();
 		swipe(periods().querySelector('.trs-period')!, 0, 40);
@@ -1043,7 +1080,7 @@ describe('ruler mode', () => {
 		});
 
 		it('neither opens the list nor toggles the ruler', async () => {
-			const { container } = setup({ ...narrow, ruler: 'toggle' });
+			const { container } = setup({ ...narrow, ruler: 'collapsible' });
 			scrollPeriods(1);
 			picker()
 				.element()
@@ -1072,7 +1109,7 @@ describe('ruler mode', () => {
 	});
 
 	it('keeps the toolbar for its toggle, even with toolbar off', async () => {
-		setup({ ruler: 'toggle', toolbar: false });
+		setup({ ruler: 'collapsible', toolbar: false });
 		await expect.element(disclosure()).toBeVisible();
 	});
 

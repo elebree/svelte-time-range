@@ -9,12 +9,12 @@ export type { Preset, Weekday };
 /**
  * When the ruler (and chart) shows:
  * - `'always'`: always.
- * - `'popover'`: only after the range text is pressed; Escape, a press outside or the range
- *   text again hides it.
- * - `'toggle'`: the range text shows and hides it, Escape hides it; it stays open while the
- *   user works elsewhere, e.g. pans the map under it.
+ * - `'collapsible'`: only after the range text is pressed (or, on a touch screen, the bar is
+ *   pulled up). Escape, the range text again or a press outside hide it; pinned (the pin at the
+ *   start of the toolbar, or `pinned`), it stays open while the user works elsewhere, e.g. pans
+ *   the map under it.
  */
-export type RulerMode = 'always' | 'popover' | 'toggle';
+export type RulerMode = 'always' | 'collapsible';
 
 /** A half-open time range: `from` is included, `to` is not. */
 export interface TimeRange {
@@ -61,9 +61,9 @@ export interface TimeRangeSliderLabels {
 	customPreset: string;
 	/** Accessible name of the timeline. */
 	timeline: string;
-	/** Tooltip of the range text when it opens the ruler (`ruler` other than `'always'`). */
+	/** Tooltip of the range text when it opens the ruler (`ruler="collapsible"`). */
 	showTimeline: string;
-	/** Tooltip of the range text when it closes the ruler (`ruler` other than `'always'`). */
+	/** Tooltip of the range text when it closes the ruler (`ruler="collapsible"`). */
 	hideTimeline: string;
 	/** Accessible name of the start handle. */
 	start: string;
@@ -172,13 +172,19 @@ export interface TimeRangeSliderProps extends TimeRulerProps {
 	/** Show the toolbar (presets, "current" and zoom buttons, range text). Default `true`. */
 	toolbar?: boolean;
 	/**
-	 * When the ruler (and chart) shows; see {@link RulerMode}. Other than `'always'`, the slider
+	 * When the ruler (and chart) shows; see {@link RulerMode}. With `'collapsible'`, the slider
 	 * is a compact card with just the toolbar (shown even with `toolbar={false}`), and the ruler
-	 * opens above it. Meant for small screens with the control over a map or image: anchor it
-	 * at the bottom so it grows upwards. On touch screens, swiping the bar up opens the ruler
-	 * and swiping the bar or the ruler down closes it. Default `'always'`.
+	 * opens above it; on narrow widths below it, as a sheet whose toolbar rides on top. Meant
+	 * for small screens with the control over a map or image: anchor it at the bottom so it
+	 * grows upwards. On touch screens, pulling the bar up opens the ruler and pulling the bar or
+	 * the ruler down closes it. Default `'always'`.
 	 */
 	ruler?: RulerMode;
-	/** With `ruler` `'popover'` or `'toggle'`: the ruler is open. Bindable. Default `false`. */
+	/** With `ruler="collapsible"`: the ruler is open. Bindable. Default `false`. */
 	expanded?: boolean;
+	/**
+	 * With `ruler="collapsible"`: the ruler stays open on a press outside. The pin at the start
+	 * of the toolbar switches it (and pinning opens the ruler). Bindable. Default `false`.
+	 */
+	pinned?: boolean;
 }
