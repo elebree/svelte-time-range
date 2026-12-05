@@ -798,7 +798,10 @@ describe('ruler mode', () => {
 			// Anywhere on the bar: the empty space next to the range text too.
 			swipe(bar, 0, 40);
 			await expect.poll(expanded).toBe('false');
-			expect(container.querySelector<HTMLElement>('.trs-ruler')!.hidden).toBe(true);
+			// Once it has slid shut.
+			await expect
+				.poll(() => container.querySelector<HTMLElement>('.trs-ruler')!.hidden)
+				.toBe(true);
 		}
 	);
 
@@ -810,11 +813,95 @@ describe('ruler mode', () => {
 			// On the selection, slipping a little sideways: not a drag.
 			swipe(container.querySelector('.trs-selection')!, 4, 40);
 			await expect.poll(expanded).toBe('false');
-			expect(container.querySelector<HTMLElement>('.trs-ruler')!.hidden).toBe(true);
+			await expect
+				.poll(() => container.querySelector<HTMLElement>('.trs-ruler')!.hidden)
+				.toBe(true);
 			expect(oninput).not.toHaveBeenCalled();
 			expect(onchange).not.toHaveBeenCalled();
 		}
 	);
+
+	describe('pulling the card', () => {
+		/** Puts a finger on the middle of `target`; returns its moves (offsets in px) and the lift. */
+		function finger(target: Element) {
+			const box = target.getBoundingClientRect();
+			const send = (type: string, dy: number) =>
+				target.dispatchEvent(
+					new PointerEvent(type, {
+						bubbles: true,
+						cancelable: true,
+						composed: true,
+						clientX: box.left + box.width / 2,
+						clientY: box.top + box.height / 2 + dy,
+						pointerId: 4,
+						pointerType: 'touch',
+						isPrimary: true
+					})
+				);
+			send('pointerdown', 0);
+			return {
+				move: (dy: number) => send('pointermove', dy),
+				lift: (dy: number) => send('pointerup', dy)
+			};
+		}
+
+		it('follows the finger, then settles open', async () => {
+			const { container } = setup({ ruler: 'toggle' });
+			const ruler = container.querySelector<HTMLElement>('.trs-ruler')!;
+			const touch = finger(container.querySelector('.trs-toolbar')!);
+			touch.move(-10); // past the slop: the pull starts here
+			touch.move(-40);
+			await tick();
+			expect(ruler.hidden).toBe(false);
+			expect(ruler.dataset.pulled).toBe('pulling');
+			expect(ruler.style.height).toBe('22px'); // open by 30 px: the 8 px gap, then the ruler
+			expect(expanded()).toBe('false');
+			touch.lift(-40);
+			await expect.poll(expanded).toBe('true');
+			// Settled: the whole ruler, at its own height.
+			await expect.poll(() => ruler.style.height).toBe('');
+			expect(ruler.hidden).toBe(false);
+			expect(ruler.getBoundingClientRect().height).toBeGreaterThan(40);
+		});
+
+		it('settles the way the finger last moved', async () => {
+			const { container } = setup({ ruler: 'toggle' });
+			const ruler = container.querySelector<HTMLElement>('.trs-ruler')!;
+			const touch = finger(container.querySelector('.trs-toolbar')!);
+			touch.move(-10);
+			touch.move(-60);
+			touch.move(-50); // back down a little
+			touch.lift(-50);
+			expect(expanded()).toBe('false');
+			await expect.poll(() => ruler.hidden).toBe(true);
+		});
+
+		it('settles to the nearer end when the finger rests before lifting', async () => {
+			const { container } = setup({ ruler: 'toggle' });
+			const ruler = container.querySelector<HTMLElement>('.trs-ruler')!;
+			const touch = finger(container.querySelector('.trs-toolbar')!);
+			touch.move(-10);
+			touch.move(-30);
+			await new Promise((resolve) => setTimeout(resolve, 150));
+			touch.lift(-30);
+			expect(expanded()).toBe('false');
+			await expect.poll(() => ruler.hidden).toBe(true);
+		});
+
+		it('puts the toolbar on top of the ruler on narrow widths', async () => {
+			const top = (container: HTMLElement, selector: string) =>
+				container.querySelector(selector)!.getBoundingClientRect().top;
+			const wide = setup({ ruler: 'toggle', expanded: true });
+			await expect.element(slider('Start')).toBeVisible();
+			expect(top(wide.container, '.trs-ruler')).toBeLessThan(top(wide.container, '.trs-toolbar'));
+			wide.unmount();
+			const narrow = setup({ ruler: 'toggle', expanded: true, style: 'width: 360px' });
+			await expect.element(slider('Start')).toBeVisible();
+			expect(top(narrow.container, '.trs-toolbar')).toBeLessThan(
+				top(narrow.container, '.trs-ruler')
+			);
+		});
+	});
 
 	it('keeps the ruler open for a drag along it that strays downwards', async () => {
 		const { container, oninput } = setup({ ruler: 'toggle', expanded: true });

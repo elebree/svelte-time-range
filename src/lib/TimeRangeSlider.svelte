@@ -5,13 +5,15 @@
 
 	- While dragging, the range text already shows where the range will land.
 	- With `ruler` other than `'always'`, the slider is a compact card with just the toolbar; its
-	  range text (or a swipe up on the bar) opens the ruler.
+	  range text (or pulling the bar up) opens the ruler. On narrow widths the toolbar sits on top
+	  of the ruler, as a sheet.
 
 	```svelte
 	<TimeRangeSlider bind:from bind:to timeZone="Europe/Berlin" onchange={({ from, to }) => load(from, to)} />
 	```
 -->
 <script lang="ts">
+	import { flushSync, untrack } from 'svelte';
 	import { on } from 'svelte/events';
 	import TimeRuler from './TimeRuler.svelte';
 	import TimeToolbar from './TimeToolbar.svelte';
@@ -84,58 +86,177 @@
 		});
 	});
 
-	// Touch: swiping the bar up opens the ruler (it grows upwards); swiping the bar or the ruler
-	// down closes it. On the ruler, a drag along the timeline is never a swipe.
+	// Touch: pulling the bar up opens the ruler; pulling the bar or the ruler down closes it. The
+	// card follows the finger (on narrow widths a sheet, whose toolbar rides on top of the ruler),
+	// then settles open or closed: the way the finger last moved, or the nearer one if it rested.
+	// On the ruler, a drag along the timeline is never a pull.
 
-	/** Vertical travel that makes a swipe, in px. */
-	const SWIPE_DISTANCE = 24;
-	let swipe: { pointerId: number; x: number; y: number } | null = null;
-	/** A swipe just toggled the ruler: a click that may still follow must not toggle it back. */
+	/** Vertical travel before a touch pulls, in px; less is a tap. */
+	const PULL_SLOP = 8;
+	/** A finger that still moved this many ms before lifting settles the way it went. */
+	const FLICK_TIME = 100;
+	const SETTLE_DURATION = 200;
+
+	/** The finger on the bar or the ruler, and where it went down. */
+	let pull: {
+		pointerId: number;
+		x: number;
+		y: number;
+		/** Pulling: where the card was open to when it started, and the finger then. */
+		from?: number;
+		anchorY?: number;
+		/** The last move: its direction and when. */
+		lastDy: number;
+		lastTime: number;
+	} | null = null;
+	/** The open card's ruler and the gap above or below it, in px: measured as a pull starts. */
+	let sheet = $state.raw({ full: 0, gap: 0 });
+	/** How far the card is open while pulled or settling (gap and ruler), in px; else null. */
+	let pulled: number | null = $state(null);
+	/** Settling: whether to open, and the frame that moves it. */
+	let settling: { opening: boolean; frame: number } | null = null;
+	/** The ruler was opened by a pull: it does not also fade in once it settles. */
+	let pullOpened = $state(false);
+	/** A pull just moved the card: a click that may still follow must not toggle it back. */
 	let swiped = false;
 
-	function onswipestart(event: PointerEvent) {
+	const rulerOf = () => root?.querySelector<HTMLElement>(':scope > .trs-ruler') ?? null;
+
+	function stopSettling() {
+		if (settling) cancelAnimationFrame(settling.frame);
+		settling = null;
+	}
+
+	/** Opens or closes the card, from where it was pulled to. */
+	function settle(opening: boolean) {
+		stopSettling();
+		expanded = opening;
+		const from = pulled;
+		const to = opening ? sheet.full : 0;
+		if (from === null || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+			pulled = null;
+			return;
+		}
+		const start = performance.now();
+		const duration = SETTLE_DURATION * Math.min(1, Math.abs(to - from) / (sheet.full || 1));
+		const step = (now: number) => {
+			const t = duration > 0 ? Math.min(1, (now - start) / duration) : 1;
+			pulled = from + (to - from) * (1 - (1 - t) ** 3);
+			if (t < 1) settling = { opening, frame: requestAnimationFrame(step) };
+			else {
+				settling = null;
+				pulled = null;
+			}
+		};
+		settling = { opening, frame: requestAnimationFrame(step) };
+	}
+
+	// Opened or closed another way while settling (the range text, Escape, a press outside).
+	$effect(() => {
+		const target = expanded;
+		untrack(() => {
+			if (settling && settling.opening !== target) {
+				stopSettling();
+				pulled = null;
+			}
+		});
+	});
+
+	// Opened by a pull until it closes.
+	$effect(() => {
+		if (!open && pulled === null) pullOpened = false;
+	});
+
+	function onpullstart(event: PointerEvent) {
 		swiped = false;
-		swipe =
+		pull =
 			collapsible && event.pointerType !== 'mouse' && event.isPrimary
-				? { pointerId: event.pointerId, x: event.clientX, y: event.clientY }
+				? { pointerId: event.pointerId, x: event.clientX, y: event.clientY, lastDy: 0, lastTime: 0 }
 				: null;
 	}
 
-	function onswipemove(event: PointerEvent) {
-		if (event.pointerId !== swipe?.pointerId) return;
-		// The ruler marks the moves of a drag along it (or a pinch): not a swipe.
+	/** Shows the ruler for pulling, from where the card is now, and measures it open. */
+	function startPulling(touch: NonNullable<typeof pull>, y: number) {
+		const ruler = rulerOf();
+		if (!root || !ruler) return false;
+		stopSettling();
+		swiped = true;
+		pullOpened = true;
+		if (pulled === null) {
+			const gap = parseFloat(getComputedStyle(root).rowGap) || 0;
+			if (open) {
+				sheet = { full: ruler.offsetHeight + gap, gap };
+				pulled = sheet.full;
+			} else {
+				// Shown at no height, to measure it.
+				pulled = 0;
+				flushSync();
+				sheet = { full: ruler.scrollHeight + gap, gap };
+			}
+		}
+		touch.from = pulled;
+		touch.anchorY = y;
+		return true;
+	}
+
+	function onpullmove(event: PointerEvent) {
+		const touch = pull;
+		if (event.pointerId !== touch?.pointerId) return;
+		// The ruler marks the moves of a drag along it (or a pinch): not a pull.
 		if (event.defaultPrevented) {
-			swipe = null;
+			pull = null;
+			if (touch.from !== undefined) settle(touch.from > sheet.full / 2);
 			return;
 		}
-		const dx = event.clientX - swipe.x;
-		const dy = event.clientY - swipe.y;
-		// Mostly vertical, so a sideways slip does not count.
-		if (Math.abs(dy) < SWIPE_DISTANCE || Math.abs(dy) < 2 * Math.abs(dx)) return;
-		swipe = null;
-		swiped = true;
-		expanded = dy < 0;
+		if (touch.from === undefined) {
+			const dy = event.clientY - touch.y;
+			// Mostly vertical, so a sideways slip does not count.
+			if (Math.abs(dy) < PULL_SLOP || Math.abs(dy) < 2 * Math.abs(event.clientX - touch.x)) return;
+			if (!startPulling(touch, event.clientY)) {
+				pull = null;
+				return;
+			}
+		}
+		const next = touch.from! - (event.clientY - touch.anchorY!);
+		const value = Math.min(Math.max(next, 0), sheet.full);
+		if (value !== pulled) {
+			touch.lastDy = value - (pulled ?? 0) > 0 ? -1 : 1;
+			touch.lastTime = event.timeStamp;
+		}
+		pulled = value;
 	}
 
-	function onswipeend(event: PointerEvent) {
-		if (event.pointerId === swipe?.pointerId) swipe = null;
+	function onpullend(event: PointerEvent) {
+		const touch = pull;
+		if (event.pointerId !== touch?.pointerId) return;
+		pull = null;
+		if (touch.from === undefined || pulled === null) return;
+		const moving = event.timeStamp - touch.lastTime < FLICK_TIME && touch.lastDy !== 0;
+		settle(moving ? touch.lastDy < 0 : pulled > sheet.full / 2);
 	}
 
-	function onswipeclick(event: MouseEvent) {
+	function onpullcancel(event: PointerEvent) {
+		const touch = pull;
+		if (event.pointerId !== touch?.pointerId) return;
+		pull = null;
+		if (touch.from !== undefined) settle(touch.from > sheet.full / 2);
+	}
+
+	function onpullclick(event: MouseEvent) {
 		if (!swiped) return;
 		swiped = false;
-		// A click from the keyboard (no pointer, detail 0) does not end a swipe.
+		// A click from the keyboard (no pointer, detail 0) does not end a pull.
 		if (event.detail === 0) return;
 		event.preventDefault();
 		event.stopPropagation();
 	}
 
-	const swipeHandlers = {
-		onpointerdown: onswipestart,
-		onpointermove: onswipemove,
-		onpointerup: onswipeend,
-		onpointercancel: onswipeend,
-		onclickcapture: onswipeclick
+	const pullHandlers = {
+		onpointerdown: onpullstart,
+		onpointermove: onpullmove,
+		onpointerup: onpullend,
+		onpointercancel: onpullcancel,
+		onclickcapture: onpullclick
 	};
 
 	// ── Public API (via bind:this) ───────────────────────────────────────────────
@@ -195,26 +316,30 @@
 	class={['trs', className]}
 	data-disabled={range.disabled || undefined}
 	data-collapsible={collapsible || undefined}
+	style:row-gap={pulled === null ? undefined : `${Math.min(pulled, sheet.gap)}px`}
 	onkeydown={onrootkeydown}
 >
-	<!-- Collapsible: the ruler opens above the toolbar, so a control at the bottom of a map grows upwards. -->
-	<!-- On a collapsible card, a swipe down on the ruler closes it: a touch shortcut for the range text button. -->
+	<!-- Collapsible: the ruler opens above the toolbar, so a control at the bottom of a map grows
+	     upwards; on narrow widths below it, as a sheet whose toolbar rides on top. -->
+	<!-- On a collapsible card, pulling the ruler down closes it: a touch shortcut for the range text button. -->
 	<TimeRuler
 		id="{uid}-ruler"
-		hidden={!open}
+		hidden={!open && pulled === null}
+		data-pulled={pulled !== null ? 'pulling' : open && pullOpened ? 'open' : undefined}
+		style={pulled === null ? undefined : `height: ${Math.max(0, pulled - sheet.gap)}px`}
 		{snapThreshold}
 		{data}
 		{chart}
 		{aggregate}
 		{valueLabel}
 		{formatValue}
-		{...swipeHandlers}
+		{...pullHandlers}
 	/>
 
 	<!-- A collapsible ruler needs the toolbar: its range text is the toggle. -->
 	{#if toolbar || collapsible}
-		<!-- On a collapsible card, a swipe on the bar opens or closes the ruler: a touch shortcut for the range text button. -->
-		<TimeToolbar {presets} {collapsible} bind:expanded controls="{uid}-ruler" {...swipeHandlers} />
+		<!-- On a collapsible card, pulling the bar opens or closes the ruler: a touch shortcut for the range text button. -->
+		<TimeToolbar {presets} {collapsible} bind:expanded controls="{uid}-ruler" {...pullHandlers} />
 	{/if}
 
 	<div class="trs-visually-hidden" role="status">{range.announcement}</div>
@@ -269,8 +394,25 @@
 		touch-action: none;
 	}
 
-	.trs[data-collapsible] > :global(.trs-ruler:not([hidden])) {
+	/* Narrow (a phone): a sheet, with the toolbar on top of the ruler. Pulling the toolbar up
+	   reveals the ruler below it. */
+	@container (max-width: 680px) {
+		.trs[data-collapsible] > :global(.trs-toolbar) {
+			order: -1;
+		}
+	}
+
+	.trs[data-collapsible] > :global(.trs-ruler:not([hidden], [data-pulled])) {
 		animation: trs-open 160ms ease-out;
+	}
+
+	/* While pulled or settling: as much of the ruler as the card is open, from its top. */
+	.trs > :global(.trs-ruler[data-pulled='pulling']) {
+		overflow: hidden;
+	}
+
+	.trs > :global(.trs-ruler[data-pulled='pulling'] > *) {
+		flex-shrink: 0;
 	}
 
 	/* Fades in, sliding out of the control that opened it: up by default, down with `--_slide`. */

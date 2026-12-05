@@ -322,6 +322,37 @@ test.describe('on a phone', () => {
 		await expect(button).toHaveAccessibleName('Period: Last 7 days');
 	});
 
+	test('the map overlay is a sheet: pulling its toolbar up reveals the ruler below it', async ({
+		page
+	}) => {
+		const overlay = page.getByTestId('overlay');
+		const bar = overlay.locator('.trs-toolbar');
+		await bar.scrollIntoViewIfNeeded();
+		const before = (await bar.boundingBox())!;
+		const scrollY = await page.evaluate(() => window.scrollY);
+		// A real touch on the bar, beside the range text and the period picker.
+		const x = before.x + 30;
+		const y = before.y + before.height / 2;
+		const cdp = await page.context().newCDPSession(page);
+		const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', dy = 0) =>
+			cdp.send('Input.dispatchTouchEvent', {
+				type,
+				touchPoints: type === 'touchEnd' ? [] : [{ x, y: y + dy }]
+			});
+		await touch('touchStart');
+		for (let i = 1; i <= 6; i++) await touch('touchMove', -8 * i);
+		// The toolbar follows the finger up, the ruler shows below it.
+		await expect.poll(async () => (await bar.boundingBox())!.y).toBeLessThan(before.y - 20);
+		await expect(overlay.locator('.trs-ruler')).toBeVisible();
+		for (let i = 7; i <= 12; i++) await touch('touchMove', -8 * i);
+		await touch('touchEnd');
+		await expect(overlay.locator('.trs-disclosure')).toHaveAttribute('aria-expanded', 'true');
+		await expect(overlay.locator('.trs-axis-label').first()).toBeVisible();
+		const ruler = (await overlay.locator('.trs-ruler').boundingBox())!;
+		expect((await bar.boundingBox())!.y).toBeLessThan(ruler.y);
+		expect(await page.evaluate(() => window.scrollY)).toBe(scrollY);
+	});
+
 	test('the map overlay opens from its bar and closes on a tap on the map', async ({ page }) => {
 		const overlay = page.getByTestId('overlay');
 		const toggle = overlay.locator('.trs-disclosure');
