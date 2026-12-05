@@ -117,6 +117,38 @@ describe('fitView', () => {
 	it('makes custom ranges fill a quarter of the view', () => {
 		expect(fitView(utc, 0, 10 * DAY, null, limits).span).toBe(40 * DAY);
 	});
+
+	describe('at the end, for a current period', () => {
+		const atEnd = (start: number, end: number, preset: 'month' | 'week' | 'hour') =>
+			fitView(utc, start, end, preset, limits, 1, true);
+
+		it('shows the period at the right edge, at the same zoom', () => {
+			const [start, end] = [Date.UTC(2025, 3, 1), Date.UTC(2025, 4, 1)];
+			const fitted = atEnd(start, end, 'month');
+			expect(fitted.span).toBe(fitView(utc, start, end, 'month', limits).span);
+			const [left, right] = edges(fitted);
+			// A little room after it, and the 11 months before it.
+			expect(right).toBeCloseTo(end + fitted.span * YEAR_VIEW_PADDING, -1);
+			expect(left).toBeLessThan(Date.UTC(2024, 4, 1));
+		});
+
+		it('puts a week and an hour at the right edge too', () => {
+			const week = atEnd(Date.UTC(2025, 3, 14), Date.UTC(2025, 3, 21), 'week');
+			expect(week.span).toBe(PRESET_VIEW_SPAN.week);
+			expect(edges(week)[1]).toBeCloseTo(Date.UTC(2025, 3, 21) + week.span * YEAR_VIEW_PADDING, -1);
+			const hour = atEnd(Date.UTC(2025, 3, 1, 15), Date.UTC(2025, 3, 1, 16), 'hour');
+			expect(edges(hour)[1]).toBeCloseTo(
+				Date.UTC(2025, 3, 1, 16) + hour.span * YEAR_VIEW_PADDING,
+				-1
+			);
+		});
+
+		it('stays within max', () => {
+			const max = Date.UTC(2025, 4, 1);
+			const fitted = fitView(utc, Date.UTC(2025, 3, 1), max, 'month', { ...limits, max }, 1, true);
+			expect(edges(fitted)[1]).toBeLessThanOrEqual(max + fitted.span * BOUNDS_OVERSCROLL + 1);
+		});
+	});
 });
 
 describe('revealRange', () => {

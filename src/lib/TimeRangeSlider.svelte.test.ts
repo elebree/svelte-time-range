@@ -1248,6 +1248,26 @@ describe('state', () => {
 			}
 		);
 
+		it.each(['hour', 'day', 'week', 'month', 'quarter', 'year'] as const)(
+			'shows the current %s at the right of the timeline, after the past',
+			async (preset) => {
+				const { track } = setup(past);
+				await ready(track);
+				await currentButton().click();
+				if (preset !== 'month') {
+					const name = preset[0]!.toUpperCase() + preset.slice(1);
+					await page.getByRole('button', { name, exact: true }).click();
+				}
+				const x = (name: string) => parseFloat((slider(name).element() as HTMLElement).style.left);
+				const width = track.clientWidth;
+				// Settled near the right edge, with a little room after it.
+				await expect.poll(() => width - x('End')).toBeGreaterThan(0);
+				await expect.poll(() => width - x('End')).toBeLessThan(0.05 * width);
+				// The past fills the rest of the view.
+				expect(x('Start')).toBeGreaterThan(0.5 * width);
+			}
+		);
+
 		it('stays pressed, and presets then select the current period', async () => {
 			const { lastChange } = setup(past);
 			await expect.element(currentButton()).toHaveAttribute('aria-pressed', 'false');

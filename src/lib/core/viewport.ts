@@ -107,6 +107,10 @@ const CONTEXT: Partial<Record<Preset, { unit: Preset; around: number }>> = {
  * The view for `[start, end)`: hours, months, quarters and years within their calendar context
  * (see `CONTEXT`), weeks and days with their `PRESET_VIEW_SPAN`, custom ranges so they fill a
  * quarter of the view.
+ *
+ * With `atEnd` (for a current period), the same zoom, but with the range at the right edge of
+ * the view, so the past leads up to it: this month after the 11 before it, this hour after the
+ * day before it.
  */
 export function fitView(
 	zone: Zone,
@@ -114,20 +118,23 @@ export function fitView(
 	end: number,
 	preset: Preset | null,
 	limits: ViewLimits,
-	weekStartsOn: Weekday = 1
+	weekStartsOn: Weekday = 1,
+	atEnd = false
 ): ViewWindow {
 	const context = preset && CONTEXT[preset];
+	let center = (start + end) / 2;
+	let span = preset ? PRESET_VIEW_SPAN[preset] : (end - start) / FIT_RATIO;
 	if (context) {
 		let [first, last] = periodAt(zone, start, context.unit, weekStartsOn);
 		for (let i = 0; i < context.around; i++) {
 			first = periodAt(zone, first - 1, context.unit, weekStartsOn)[0];
 			last = periodAt(zone, last, context.unit, weekStartsOn)[1];
 		}
-		const span = (last - first) * (1 + 2 * YEAR_VIEW_PADDING);
-		return clampView({ center: (first + last) / 2, span }, limits);
+		center = (first + last) / 2;
+		span = (last - first) * (1 + 2 * YEAR_VIEW_PADDING);
 	}
-	const span = preset ? PRESET_VIEW_SPAN[preset] : (end - start) / FIT_RATIO;
-	return clampView({ center: (start + end) / 2, span }, limits);
+	if (atEnd) center = end + span * (YEAR_VIEW_PADDING - 0.5);
+	return clampView({ center, span }, limits);
 }
 
 /**

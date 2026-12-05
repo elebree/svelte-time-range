@@ -380,9 +380,13 @@ export class TimeRangeState {
 		this.#options().onchange?.(this.#describe(this.start, this.end));
 	}
 
-	/** The view that shows `[a, b)` as a whole, at the zoom that suits `preset`. */
+	/**
+	 * The view that shows `[a, b)` as a whole, at the zoom that suits `preset`. A current period
+	 * (this hour, this month …) sits at its right edge, after the past that leads up to it.
+	 */
 	fitted(a: number, b: number, preset: Preset | null): ViewWindow {
-		return fitView(this.zone, a, b, preset, this.limits, this.firstDay);
+		const current = preset !== null && containsNow(a, b);
+		return fitView(this.zone, a, b, preset, this.limits, this.firstDay, current);
 	}
 
 	/** `current`, changed as little as possible to show `[a, b)`. */
